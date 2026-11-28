@@ -1,6 +1,0 @@
-{
-  "version": "0.0.1",
-  "configurations": [
-    { "name": "demo-shop", "runtimeExecutable": "node", "runtimeArgs": ["apps/demo-shop/server.mjs"], "port": 5173 }
-  ]
-}

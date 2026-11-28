@@ -12,3 +12,4 @@ apps/*/public/app.js.map
 apps/demo-shop/journeys/report.json
 apps/demo-shop/journeys/shots/
 docs/media/*.webm
+.claude/
