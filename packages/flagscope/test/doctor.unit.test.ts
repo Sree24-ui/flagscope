@@ -52,11 +52,12 @@ describe('Doctor checks on synthetic snapshots', () => {
     const s = base({ http: [{ ...ev('http://x/api/v1/events', 200, [{ event: 'a', feature_name: null, identifier: 'u', value: null }]), at: 1_000_000 }], server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [], lastEventAt: 100 } })
     expect(status(s, 'warehouse')).toBe('warn')
   })
-  it('warehouse is unknown from the browser and only passes with server evidence', () => {
+  it('warehouse is unknown from the browser; passes only with accepted events, names AND recency', () => {
     expect(status(base(), 'warehouse')).toBe('unknown')
-    const s = base({ http: [ev('http://x/api/v1/events', 200, [{ event: 'a', feature_name: null, identifier: 'u', value: null }])], server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [] } })
-    expect(status(s, 'warehouse')).toBe('pass')
-    s.server!.storedEventNames = []
-    expect(status(s, 'warehouse')).toBe('fail')
+    const http = [{ ...ev('http://x/api/v1/events', 200, [{ event: 'a', feature_name: null, identifier: 'u', value: null }]), at: 1000 }]
+    expect(status(base({ http, server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [] } }), 'warehouse')).toBe('unknown') // names alone are not enough
+    expect(status(base({ http, server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [], lastEventAt: 2000 } }), 'warehouse')).toBe('pass')
+    expect(status(base({ http, server: { warehouseConnected: true, storedEventNames: [], metricEvents: [], lastEventAt: 2000 } }), 'warehouse')).toBe('fail')
+    expect(status(base({ http, server: { warehouseConnected: false, storedEventNames: [], metricEvents: [] } }), 'warehouse')).toBe('fail')
   })
 })

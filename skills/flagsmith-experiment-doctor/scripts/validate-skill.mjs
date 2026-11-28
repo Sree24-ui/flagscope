@@ -2,7 +2,8 @@
 // Checks SKILL.md against the Agent Skills specification's hard rules.
 import { readFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
-const dir = resolve(dirname(new URL(import.meta.url).pathname), '..')
+import { fileURLToPath } from 'node:url'
+const dir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const text = readFileSync(resolve(dir, 'SKILL.md'), 'utf8')
 const fm = text.match(/^---\n([\s\S]*?)\n---\n/)
 const errs = []
