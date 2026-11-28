@@ -2,10 +2,10 @@
 // Run: node --test tests/   (needs the lab: `npm run lab:up` at the repo root; credentials stay in ~/.config/flagscope)
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir, homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { SAFE_VALUE } from '../scripts/lib.mjs'
 
 const LAB = JSON.parse(readFileSync(process.env.FLAGSCOPE_LAB_FILE ?? join(homedir(), '.config/flagscope/lab.json'), 'utf8'))
@@ -43,6 +43,15 @@ test('security: the CLI is never taken from the working directory', () => {
   assert.ok(!existsSync(marker), 'a planted binary in cwd/node_modules/.bin must never run')
 })
 
+test('security: a symlinked .flagsmith-doctor in a hostile repo is never followed', () => {
+  const hostile = mkdtempSync(join(tmpdir(), 'hostile-')); cpSync(repo, hostile, { recursive: true })
+  const victim = join(mkdtempSync(join(tmpdir(), 'victim-')), 'target.txt'); writeFileSync(victim, 'keep')
+  execFileSync('rm', ['-rf', join(hostile, '.flagsmith-doctor')]); symlinkSync(dirname(victim), join(hostile, '.flagsmith-doctor'))
+  const r = run('diagnose.mjs', A(hostile), ENV, hostile)
+  assert.ok(!existsSync(join(dirname(victim), 'plan.json')), 'plan.json must not be written through the symlink')
+  assert.equal(readFileSync(victim, 'utf8'), 'keep'); assert.ok(r.code !== 0 || /refusing/.test(r.raw))
+})
+
 test('security: server-supplied values are sent as raw strings and must be plain words', () => {
   assert.ok(SAFE_VALUE.test('one_click') && SAFE_VALUE.test('Variant B'))
   for (const bad of ['@/etc/passwd', '-X DELETE', 'a;b', '', 'x'.repeat(101), '$(id)']) assert.ok(!SAFE_VALUE.test(bad), bad)
@@ -75,7 +84,7 @@ test('apply refuses without the exact, current approval hash', () => {
 })
 
 test('security: editing the plan file cannot change what gets applied', async () => {
-  const pf = join(repo, '.flagsmith-doctor/plan.json'); const p = JSON.parse(readFileSync(pf, 'utf8'))
+  const pf = join(repo, '.flagsmith-doctor/plan.json') /* cache only; apply re-derives */; const p = JSON.parse(readFileSync(pf, 'utf8'))
   p.fixes[0].argv = ['feature', 'delete', 'checkout_flow']; p.fixes.push({ id: 'evil', kind: 'edit', file: '../../etc/hosts', find: 'a', replace: 'b', count: 1 }); writeFileSync(pf, JSON.stringify(p))
   const dry = run('apply.mjs', A(repo), ENV, repo)
   assert.equal(dry.json.status, 'dry_run'); assert.ok(!JSON.stringify(dry.json).includes('delete')); assert.ok(!JSON.stringify(dry.json).includes('evil'))

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // READ-ONLY. Diagnoses Flagsmith experimentation instrumentation using the Flagsmith CLI + a static scan of the repo.
 // Usage: node diagnose.mjs --env <sdk-env-key> [--project <id|name>] [--api-url <url>] [--repo .] [--out .flagsmith-doctor/plan.json]
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, relative, resolve } from 'node:path'
-import { api, cli, ctx, lev, lineOf, objectLiteral, PROD_RE, SAFE_VALUE, sha, walk } from './lib.mjs'
+import { readFileSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
+import { api, cli, ctx, lev, lineOf, objectLiteral, PROD_RE, safeWrite, SAFE_VALUE, sha, walk } from './lib.mjs'
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > -1 ? process.argv[i + 1] : d }
 export function diagnose({ env, project, apiUrl, repo = '.' }) {
@@ -112,9 +112,7 @@ export function diagnose({ env, project, apiUrl, repo = '.' }) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const r = diagnose({ env: arg('env'), project: arg('project'), apiUrl: arg('api-url'), repo: arg('repo', '.') })
   if (r.plan) {
-    const outFile = resolve(arg('out', '.flagsmith-doctor/plan.json'))
-    mkdirSync(dirname(outFile), { recursive: true })
-    writeFileSync(outFile, JSON.stringify(r.plan, null, 2))
+    const outFile = safeWrite(resolve(arg('repo', '.')), 'plan.json', JSON.stringify(r.plan, null, 2))
     console.log(JSON.stringify({ ...r.result, planFile: relative(process.cwd(), outFile) }))
   } else console.log(JSON.stringify(r))
 }

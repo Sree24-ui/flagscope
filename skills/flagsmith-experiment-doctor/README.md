@@ -40,7 +40,7 @@ Dry-run by default; `--execute` needs `--approve <planHash>` where the hash is r
 
 ## Tests
 
-`npm run lab:up` at the repo root (self-hosted Flagsmith in Docker + seed), then `node --test tests/` here: 10 tests on the real lab through the official CLI, covering diagnosis, dry-run, approval gates, plan-file tampering, production refusal, dirty-file protection, planted-binary defence, bad-credential handling without leakage, the approved fix, and verification.
+`npm run lab:up` at the repo root (self-hosted Flagsmith in Docker + seed), then `node --test tests/` here: 11 tests on the real lab through the official CLI, covering diagnosis, dry-run, approval gates, plan-file tampering, production refusal, dirty-file protection, planted-binary and symlink defences, bad-credential handling without leakage, the approved fix, and verification.
 
 ## Limits (honest)
 

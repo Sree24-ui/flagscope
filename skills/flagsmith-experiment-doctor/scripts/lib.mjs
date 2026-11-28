@@ -2,7 +2,7 @@
 // always with --json/--jq so only the fields we need enter the agent's context.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, statSync, writeSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 export const PROD_RE = /(^|[^a-z])(prod|production|live)([^a-z]|$)/i
@@ -84,3 +84,19 @@ export function lev(a, b) {
   return d[a.length][b.length]
 }
 export const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'))
+
+/** Write inside <root>/.flagsmith-doctor/ without following symlinks: a hostile repo could point that directory or
+ *  the file at something else (e.g. ~/.zshrc). Refuses symlinked directories/files and uses O_NOFOLLOW. */
+export function safeWrite(root, name, data, { append = false } = {}) {
+  const real = realpathSync(root)
+  const dir = join(real, '.flagsmith-doctor')
+  if (existsSync(dir)) {
+    if (lstatSync(dir).isSymbolicLink() || !lstatSync(dir).isDirectory()) throw new Error('.flagsmith-doctor is a symlink or not a directory; refusing to write')
+    if (!realpathSync(dir).startsWith(real)) throw new Error('.flagsmith-doctor resolves outside the repo; refusing to write')
+  } else mkdirSync(dir, { mode: 0o755 })
+  const file = join(dir, name)
+  if (existsSync(file) && lstatSync(file).isSymbolicLink()) throw new Error(`${name} is a symlink; refusing to write`)
+  const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | (append ? constants.O_APPEND : constants.O_TRUNC), 0o644)
+  try { writeSync(fd, data) } finally { closeSync(fd) }
+  return file
+}

@@ -64,7 +64,7 @@ createServer(async (req, res) => {
     if (url.pathname === '/lab/server-evidence') {
       const wh = (await admin('GET', `/environments/${lab.envKey}/warehouse-connections/`)).json
       const events = wh[0] ? (await admin('GET', `/environments/${lab.envKey}/warehouse-connections/${wh[0].id}/events/`)).json.events : []
-      return send(res, 200, { warehouseConnected: wh[0]?.status === 'connected', storedEventNames: events, metricEvents: await metricEvents() })
+      return send(res, 200, { warehouseConnected: wh[0]?.status === 'connected', lastEventAt: wh[0]?.last_event_received_at ? Date.parse(wh[0].last_event_received_at) : undefined, storedEventNames: events, metricEvents: await metricEvents() })
     }
     if (url.pathname.startsWith('/lab/fix/') && req.method === 'POST') {
       const id = decodeURIComponent(url.pathname.slice(9)); if (!FIXES[id]) return send(res, 404, { error: 'unknown fix' })

@@ -44,6 +44,14 @@ describe('Doctor checks on synthetic snapshots', () => {
     expect(f.evidence.join(' ')).toContain('looks like "purchase_completed"')
     expect(checkMetricNames(base({ calls })).status).toBe('unknown')
   })
+  it('warehouse never passes on names alone when the endpoint rejected the events', () => {
+    const s = base({ http: [ev('http://x/v1/events', 405, [{ event: 'a', feature_name: null, identifier: 'u', value: null }])], server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [] } })
+    expect(status(s, 'warehouse')).toBe('unknown')
+  })
+  it('warehouse warns when the newest stored event predates the accepted request', () => {
+    const s = base({ http: [{ ...ev('http://x/api/v1/events', 200, [{ event: 'a', feature_name: null, identifier: 'u', value: null }]), at: 1_000_000 }], server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [], lastEventAt: 100 } })
+    expect(status(s, 'warehouse')).toBe('warn')
+  })
   it('warehouse is unknown from the browser and only passes with server evidence', () => {
     expect(status(base(), 'warehouse')).toBe('unknown')
     const s = base({ http: [ev('http://x/api/v1/events', 200, [{ event: 'a', feature_name: null, identifier: 'u', value: null }])], server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [] } })

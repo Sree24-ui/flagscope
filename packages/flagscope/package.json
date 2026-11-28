@@ -24,7 +24,8 @@
   "scripts": {
     "build": "esbuild src/index.ts src/doctor.ts --bundle --splitting --format=esm --outdir=dist --target=es2022 && tsc -p tsconfig.build.json --emitDeclarationOnly",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "report": "esbuild test/report.ts --bundle --platform=node --format=esm --outfile=dist/report.mjs --log-level=error --external:@flagsmith/flagsmith && node dist/report.mjs"
   },
   "peerDependencies": {
     "@flagsmith/flagsmith": ">=12.6.0 <13"

@@ -36,6 +36,8 @@ export interface ServerEvidence {
   warehouseConnected: boolean
   storedEventNames: string[]
   metricEvents: string[]
+  /** Epoch ms of the newest stored event (warehouse connection `last_event_received_at`). */
+  lastEventAt?: number
   exposureBuckets?: Record<string, number>
 }
 

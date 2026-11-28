@@ -121,14 +121,17 @@ export function checkWarehouse(s: Snapshot): Finding {
   const sv = s.server
   if (!sv) return f('warehouse', 'unknown', 'Warehouse persistence', { ...base, what: 'Not observable from the browser.', evidence: [], repro: 'Run `flagscope doctor` with an admin token, or open Warehouse -> Events in Flagsmith.', fix: 'Not applicable.' })
   if (!sv.warehouseConnected) return f('warehouse', 'fail', 'Warehouse persistence', { ...base, what: 'No connected warehouse for this environment.', evidence: ['warehouse connection status != connected'], repro: 'Environment settings -> Warehouse.', fix: 'Enable the Flagsmith database warehouse (needs `EXPERIMENTATION_ENABLED=true`).' })
+  const accepted = eventsOf(s).filter((e) => e.status !== undefined && e.status >= 200 && e.status < 300)
+  if (!accepted.length) return f('warehouse', 'unknown', 'Warehouse persistence', { ...base, what: 'No events request was accepted in this session, so there is nothing to look for in the warehouse.', evidence: [`warehouse connected, stored names: ${sv.storedEventNames.join(', ') || '(none)'} (may come from earlier sessions; not evidence about this one)`], repro: 'Get a 2xx from the events endpoint first.', fix: 'Fix delivery, then re-check.' })
   const stored = sv.storedEventNames
-  const sent = [...new Set(eventsOf(s).flatMap((e) => (e.events ?? []).map((x) => x.event)))]
+  const sent = [...new Set(accepted.flatMap((e) => (e.events ?? []).map((x) => x.event)))]
   const missing = sent.filter((n) => !stored.includes(n))
-  if (missing.length) return f('warehouse', 'fail', 'Warehouse persistence', { ...base, what: `Sent but not stored: ${missing.join(', ')}.`, evidence: [`stored: ${stored.join(', ') || '(none)'}`], repro: 'GET warehouse-connections/<id>/events/.', fix: 'Check the events URL and ingestion health.' })
-  return f('warehouse', 'pass', 'Warehouse persistence', { ...base, what: 'Every event name seen in this session is stored in the warehouse.', evidence: [`stored: ${stored.join(', ')}`], repro: 'GET warehouse-connections/<id>/events/.', fix: 'None needed.' })
+  if (missing.length) return f('warehouse', 'fail', 'Warehouse persistence', { ...base, what: `The endpoint accepted these events, but they are not in the warehouse: ${missing.join(', ')}.`, evidence: [`stored: ${stored.join(', ') || '(none)'}`], repro: 'GET warehouse-connections/<id>/events/.', fix: 'Check the events URL and ingestion health.' })
+  const lastAccepted = Math.max(...accepted.map((e) => e.at))
+  if (sv.lastEventAt !== undefined && sv.lastEventAt < lastAccepted - 120_000) return f('warehouse', 'warn', 'Warehouse persistence', { ...base, what: 'The event names exist in the warehouse, but its newest stored event is older than this session\'s accepted requests.', evidence: [`newest stored event: ${Math.round((lastAccepted - sv.lastEventAt) / 1000)} s before the last accepted request`], repro: 'Compare last_event_received_at with your request time (clocks may differ).', fix: 'Re-check after a flush; if it persists, ingestion may be lagging.' })
+  return f('warehouse', 'pass', 'Warehouse persistence', { ...base, what: 'Event names accepted by the endpoint are present in the warehouse' + (sv.lastEventAt !== undefined ? ', and its newest stored event is recent.' : '.'), evidence: [`stored: ${stored.join(', ')}`, 'name-level match: same-named events from earlier sessions would also match'], repro: 'GET warehouse-connections/<id>/events/.', fix: 'None needed.' })
 }
 
-/** Pipeline order: the first failing check is where the signal stops. */
 export const CHECKS = [checkEventsEnabled, checkIdentity, checkExposure, checkVariantName, checkEventsEndpoint, checkEventsDelivery, checkWarehouse, checkMetricNames, checkBuffer]
 
 const ORDER: Record<Status, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 }
