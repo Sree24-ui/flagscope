@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flagscope design demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/animejs@4.2.2/dist/bundles/anime.umd.min.js"></script>
+<style>
+:root{
+  --bg: oklch(0.155 0.015 265);
+  --panel: oklch(0.195 0.016 265);
+  --raised: oklch(0.235 0.018 265);
+  --hover: oklch(0.265 0.02 265);
+  --line: oklch(0.31 0.02 265);
+  --line-soft: oklch(0.255 0.018 265);
+  --text: oklch(0.95 0.008 265);
+  --dim: oklch(0.76 0.02 265);
+  --mute: oklch(0.64 0.025 265);
+  --brand: oklch(0.76 0.15 285);
+  --brand-bg: oklch(0.30 0.07 285);
+  --fail: oklch(0.72 0.19 25);
+  --fail-bg: oklch(0.29 0.08 25);
+  --warn: oklch(0.85 0.15 88);
+  --warn-bg: oklch(0.30 0.06 88);
+  --ok: oklch(0.82 0.16 155);
+  --ok-bg: oklch(0.29 0.06 155);
+  --info: oklch(0.78 0.07 240);
+  --info-bg: oklch(0.28 0.04 240);
+  --ease: cubic-bezier(.16,1,.3,1);
+  --ui: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', Georgia, serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{display:flex;flex-direction:column;margin:0;background:oklch(0.12 0.01 265);color:var(--text);font:400 14px/1.5 var(--ui);-webkit-font-smoothing:antialiased;overflow:hidden}
+::selection{background:var(--brand-bg);color:var(--text)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+button:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
+.fs ::-webkit-scrollbar{width:10px;height:10px}
+.fs ::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px;border:3px solid var(--panel)}
+.fs ::-webkit-scrollbar-track{background:transparent}
+code,.mono{font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums}
+
+/* ---------- demo chrome ---------- */
+.demo-bar{height:34px;display:flex;align-items:center;gap:14px;padding:0 16px;background:var(--warn-bg);color:var(--warn);font-size:12.5px;border-bottom:1px solid oklch(0.4 0.07 88)}
+.demo-bar b{font-weight:600}
+.demo-bar .sp{flex:1}
+.demo-bar button{color:var(--warn);text-decoration:underline;text-underline-offset:3px}
+.stage{flex:1;min-height:0;position:relative;display:flex;justify-content:center;align-items:stretch;padding:18px 18px 0}
+.browser{flex:1;max-width:1480px;border-radius:12px 12px 0 0;overflow:hidden;background:#fff;display:flex;flex-direction:column;position:relative;box-shadow:0 30px 80px -20px oklch(0 0 0 / .6),0 0 0 1px oklch(0.3 0.02 265)}
+.chrome{height:40px;background:oklch(0.9 0.005 265);display:flex;align-items:center;gap:12px;padding:0 14px;flex:none}
+.dots{display:flex;gap:6px}.dots i{width:11px;height:11px;border-radius:50%;background:oklch(0.78 0.01 265)}
+.url{flex:1;max-width:520px;height:26px;border-radius:7px;background:#fff;color:#556;font:12px/26px var(--mono);padding:0 12px}
+
+/* ---------- host app (deliberately has its own look) ---------- */
+.host{flex:1;overflow:auto;background:#f6f4ef;color:#23201a;font-family:Georgia,serif;padding:44px 6vw}
+.host h1{font:700 30px/1.1 Georgia,serif;margin:0 0 6px}
+.host .sub{color:#7a7366;font:14px system-ui}
+.host .grid{display:grid;grid-template-columns:1.3fr 1fr;gap:36px;margin-top:30px;max-width:860px}
+.host .row{display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #ddd6c7;font:15px system-ui}
+.host .pay{margin-top:18px;width:100%;padding:15px;border-radius:8px;background:#1f5d3b;color:#fff;font:600 16px system-ui}
+.host .ship{margin-top:12px;font:13px system-ui;color:#7a7366}
+.host .tag{display:inline-block;margin-top:22px;padding:6px 10px;border:1px dashed #b8ae98;border-radius:6px;font:12px var(--mono);color:#7a7366}
+
+/* ---------- flagscope panel ---------- */
+.fs{position:absolute;top:40px;right:0;bottom:0;width:480px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;color:var(--text);transition:width .45s var(--ease);z-index:5;box-shadow:-24px 0 60px -30px oklch(0 0 0 / .7)}
+.fs.wide{width:100%}
+.fs-head{display:flex;align-items:center;gap:10px;padding:14px 16px 12px;flex:none}
+.wordmark{font:italic 400 25px/1 var(--serif);letter-spacing:.005em}
+.chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:999px;background:var(--raised);color:var(--dim);font:500 12px var(--ui);white-space:nowrap}
+.chip.mono{font:500 11.5px var(--mono)}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.fs-head .sp{flex:1}
+.ibtn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--dim);transition:background .15s}
+.ibtn:hover{background:var(--hover);color:var(--text)}
+.ibtn svg{width:17px;height:17px}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tabs{display:flex;gap:0;padding:0 8px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line);flex:none;position:relative}
+.tab{height:38px;padding:0 9px;display:flex;align-items:center;gap:6px;flex:none;color:var(--mute);font-weight:500;font-size:13px;position:relative;transition:color .15s}
+.tab:hover{color:var(--text)}
+.tab[aria-selected=true]{color:var(--text)}
+.tab svg{width:15px;height:15px}
+.tab .n{font:500 11px var(--mono);min-width:18px;height:18px;border-radius:9px;display:grid;place-items:center;background:var(--fail-bg);color:var(--fail)}
+.tab .n.ok{background:var(--ok-bg);color:var(--ok)}
+.tab-ink{position:absolute;bottom:-1px;height:2px;background:var(--brand);border-radius:2px;left:0;width:0}
+.fs-body{flex:1;overflow:auto;padding:16px 16px 28px}
+.fs-foot{flex:none;padding:10px 16px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;display:flex;gap:8px;align-items:center}
+.fs-foot svg{width:14px;height:14px;flex:none}
+
+h2.t{font:500 12.5px var(--ui);color:var(--mute);margin:22px 0 8px;letter-spacing:.01em}
+h2.t:first-child{margin-top:0}
+.verdict{font:400 25px/1.2 var(--serif);margin:2px 0 6px;text-wrap:balance}
+.verdict em{color:var(--fail);font-style:italic}
+.verdict.good em{color:var(--ok)}
+.lede{color:var(--dim);font-size:13px;margin:0 0 16px;max-width:60ch}
+.tally{display:flex;flex-wrap:wrap;gap:8px 14px;margin:0 0 4px;font-size:12.5px;color:var(--dim)}
+.tally span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+
+/* pipeline */
+.pipe{margin:14px -4px 6px;padding:10px 4px 4px;border-radius:10px;background:var(--bg);border:1px solid var(--line-soft)}
+.pipe svg{display:block;width:100%;height:auto;overflow:visible}
+.pipe text{font:500 11px var(--ui);fill:var(--mute)}
+.pipe .lbl-bad{fill:var(--fail)}
+.pipe .lbl-ok{fill:var(--dim)}
+.pipe-cap{display:flex;justify-content:space-between;gap:10px;padding:2px 10px 10px;color:var(--mute);font-size:12px}
+.pipe-cap button{color:var(--brand);font-weight:500}
+.pipe-cap button:hover{text-decoration:underline;text-underline-offset:3px}
+
+/* checks */
+.checks{margin:0;padding:0;list-style:none;border-top:1px solid var(--line-soft)}
+.check{border-bottom:1px solid var(--line-soft)}
+.check>button.hd{width:100%;display:grid;grid-template-columns:22px 1fr auto;gap:11px;align-items:start;text-align:left;padding:13px 4px;border-radius:6px}
+.check>button.hd:hover{background:var(--raised)}
+.check .st{width:22px;height:22px;margin-top:1px}
+.check .ttl{font-weight:500;font-size:14px;line-height:1.35}
+.check .ev{font:400 12px/1.45 var(--mono);color:var(--mute);margin-top:3px;word-break:break-word}
+.badge{font:500 11px var(--ui);padding:2px 8px;border-radius:999px;white-space:nowrap;margin-top:2px}
+.b-fail{background:var(--fail-bg);color:var(--fail)}
+.b-warn{background:var(--warn-bg);color:var(--warn)}
+.b-ok{background:var(--ok-bg);color:var(--ok)}
+.b-info{background:var(--info-bg);color:var(--info)}
+.b-none{background:var(--raised);color:var(--mute);outline:1px dashed var(--line);outline-offset:-1px}
+.b-brand{background:var(--brand-bg);color:var(--brand)}
+.detail{display:none;padding:2px 4px 18px 37px}
+.check.open .detail{display:block}
+.detail dl{margin:0;display:grid;grid-template-columns:88px 1fr;gap:8px 12px;font-size:13px}
+.detail dt{color:var(--mute)}
+.detail dd{margin:0;color:var(--dim)}
+.diff{margin:12px 0 0;border-radius:8px;background:var(--bg);border:1px solid var(--line-soft);font:12px/1.6 var(--mono);overflow:auto}
+.diff div{padding:0 12px;white-space:pre}
+.diff .del{background:var(--fail-bg);color:oklch(0.86 0.08 25)}
+.diff .add{background:var(--ok-bg);color:oklch(0.88 0.09 155)}
+.diff .ctx{color:var(--mute)}
+.actions{display:flex;gap:8px;margin-top:14px;align-items:center;flex-wrap:wrap}
+.btn{height:32px;padding:0 13px;border-radius:8px;font-weight:500;font-size:13px;display:inline-flex;align-items:center;gap:7px;background:var(--raised);color:var(--text);transition:background .15s,transform .15s var(--ease)}
+.btn:hover{background:var(--hover)}
+.btn:active{transform:translateY(1px)}
+.btn.pri{background:var(--brand);color:oklch(0.18 0.03 285)}
+.btn.pri:hover{background:oklch(0.81 0.14 285)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.btn svg{width:15px;height:15px}
+.note{color:var(--mute);font-size:12px}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--brand);animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+/* tables */
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{font:500 12px var(--ui);color:var(--mute);text-align:left;padding:0 8px 8px 4px;border-bottom:1px solid var(--line)}
+.tbl td{padding:11px 8px 11px 4px;border-bottom:1px solid var(--line-soft);vertical-align:middle}
+.tbl tr:hover td{background:var(--raised)}
+.toggle{width:34px;height:20px;border-radius:10px;background:var(--line);position:relative;transition:background .2s;flex:none;display:inline-block;vertical-align:middle}
+.toggle::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--text);transition:transform .25s var(--ease)}
+.toggle[aria-checked=true]{background:var(--brand)}
+.toggle[aria-checked=true]::after{transform:translateX(14px)}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:9px 12px;font-size:13px;margin:0}
+.kv dt{color:var(--mute)}.kv dd{margin:0}
+.ovr{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--warn);font-size:12.5px;display:none}
+.ovr.on{display:block}
+
+/* events */
+.feed{font:12px/1.4 var(--mono)}
+.ev-row{display:grid;grid-template-columns:62px 1fr auto;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line-soft)}
+.ev-row .nm{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ev-row .id{color:var(--mute);display:block;font-size:11px}
+.ev-row .tm{color:var(--mute)}
+.buf{display:flex;gap:14px;align-items:center;padding:10px 12px;background:var(--bg);border:1px solid var(--line-soft);border-radius:8px;margin-bottom:12px;font-size:12.5px;color:var(--dim)}
+.buf b{font:500 12.5px var(--mono);color:var(--text)}
+
+/* journeys */
+.jgrid{display:block}
+.fs.wide .jgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:36px;align-items:start}
+.matrix{width:100%;border-collapse:separate;border-spacing:0 0;font-size:13px}
+.matrix th:first-child{width:42%}
+.matrix th{font:500 12px var(--ui);color:var(--mute);text-align:left;padding:0 8px 9px 0;border-bottom:1px solid var(--line)}
+.matrix td{padding:0;border-bottom:1px solid var(--line-soft)}
+.matrix td.p{padding:11px 10px 11px 0}
+.matrix td.p small{display:block;color:var(--mute);font-size:12px}
+.cell{width:100%;display:flex;align-items:center;gap:8px;padding:11px 8px;text-align:left;border-radius:6px;min-height:52px;transition:background .15s}
+.cell:hover{background:var(--raised)}
+.cell[aria-pressed=true]{background:var(--raised);box-shadow:inset 0 0 0 1px var(--brand)}
+.cell .st{width:18px;height:18px;flex:none}
+.cell small{display:block;color:var(--mute);font-size:11.5px;line-height:1.2}
+.cell .pend{width:18px;height:18px;border-radius:50%;border:2px dashed var(--line);flex:none}
+.steps{list-style:none;margin:0;padding:0;font-size:13px}
+.steps li{display:grid;grid-template-columns:22px 1fr auto;gap:10px;padding:8px 0;border-bottom:1px solid var(--line-soft);align-items:start}
+.steps .n{font:500 11px var(--mono);color:var(--mute);padding-top:2px}
+.steps .ms{font:12px var(--mono);color:var(--mute)}
+.steps li.bad .n{color:var(--fail)} .steps li.bad{color:var(--text)}
+.steps li.skip{color:var(--mute)}
+.shot{display:flex;gap:16px;margin:14px 0}
+.phone{width:132px;height:236px;border-radius:18px;background:#f6f4ef;border:3px solid oklch(0.38 0.02 265);position:relative;overflow:hidden;flex:none;font:9px system-ui;color:#23201a}
+.phone .ph-h{padding:10px 10px 6px;font:700 11px Georgia,serif}
+.phone .ph-r{display:flex;justify-content:space-between;padding:5px 10px;border-bottom:1px solid #ddd6c7}
+.phone .ph-pay{position:absolute;left:10px;right:10px;bottom:34px;height:30px;border-radius:6px;background:#1f5d3b;color:#fff;display:grid;place-items:center;font-weight:600;font-size:10px}
+.phone .ph-ban{position:absolute;left:0;right:0;bottom:0;height:56px;background:#2a2a2a;color:#fff;display:grid;place-items:center;padding:0 8px;text-align:center}
+.phone .ph-ring{position:absolute;left:5px;right:5px;bottom:29px;height:40px;border-radius:8px;outline:2px solid #e5484d;outline-offset:0;pointer-events:none}
+.phone.a11y .ph-pay{bottom:34px;font-size:0}
+.phone.a11y .ph-pay::after{content:"→";font-size:14px}
+.phone.a11y .ph-ring{outline-style:dashed;bottom:29px}
+.code-line{padding:9px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--line-soft);font:12px/1.55 var(--mono);color:var(--dim);overflow:auto;white-space:pre-wrap;word-break:break-word}
+.code-line .k{color:var(--brand)}
+.bar{height:3px;border-radius:2px;background:var(--line);overflow:hidden;margin:8px 0 14px}
+.bar i{display:block;height:100%;width:0;background:var(--brand)}
+.boundary{margin-top:18px;padding:12px 14px;border-radius:8px;background:var(--info-bg);color:oklch(0.86 0.04 240);font-size:12.5px}
+
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+@media (max-width:900px){
+  .host{display:none}
+  .fs{width:100%;top:40px}
+  .browser{border-radius:0}
+  .stage{padding:0}
+  .fs.wide .jgrid{display:block}
+  .tab span.lb{display:none}
+  .detail dl{grid-template-columns:1fr}
+}
+@media (max-width:600px){
+  .demo-bar{height:auto;padding:6px 12px;flex-wrap:wrap;gap:2px 12px;font-size:12px;line-height:1.4}
+  .demo-bar .sp{display:none}
+  .fs-head{gap:8px;padding:12px 12px 10px}
+  .fs-head .chip:nth-of-type(2){display:none}
+  .wordmark{font-size:22px}
+  .fs-body{padding:14px 12px 24px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation-duration:.01ms !important;transition-duration:.01ms !important}
+}
+</style>
+</head>
+<body>
+
+<div class="demo-bar" role="note">
+  <b>Design demo.</b> Every number, event and result on this page is mock data to show layout and behaviour. Nothing here came from Flagsmith.
+  <span class="sp"></span>
+  <button id="reset">Reset to broken state</button>
+</div>
+
+<div class="stage">
+  <div class="browser">
+    <div class="chrome"><div class="dots"><i></i><i></i><i></i></div><div class="url">localhost:5173/checkout</div></div>
+
+    <div class="host" aria-label="Host application (mock)">
+      <h1>Parcel checkout</h1>
+      <div class="sub">The app you are building. It keeps its own styles; Flagscope sits in a Shadow DOM.</div>
+      <div class="grid">
+        <div>
+          <div class="row"><span>Linen overshirt, sand</span><span>$48.00</span></div>
+          <div class="row"><span>Shipping</span><span>$0.00</span></div>
+          <div class="row"><b>Total</b><b>$48.00</b></div>
+          <button class="pay" tabindex="-1">Pay $48.00</button>
+          <div class="ship">Free shipping banner is a feature flag in this app.</div>
+        </div>
+        <div><span class="tag">checkout_flow: one_click</span></div>
+      </div>
+    </div>
+
+    <aside class="fs" id="fs" aria-label="Flagscope">
+      <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+          <symbol id="s-fail" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.5" fill="oklch(0.29 0.08 25)" stroke="oklch(0.72 0.19 25)" stroke-width="1.5"/><path d="M7.8 7.8l6.4 6.4M14.2 7.8l-6.4 6.4" stroke="oklch(0.72 0.19 25)" stroke-width="1.8" stroke-linecap="round"/></symbol>
+          <symbol id="s-warn" viewBox="0 0 22 22"><path d="M11 2.8l8.6 15H2.4z" fill="oklch(0.30 0.06 88)" stroke="oklch(0.85 0.15 88)" stroke-width="1.5" stroke-linejoin="round"/><path d="M11 8.6v4.2" stroke="oklch(0.85 0.15 88)" stroke-width="1.8" stroke-linecap="round"/><circle cx="11" cy="15.3" r="1" fill="oklch(0.85 0.15 88)"/></symbol>
+          <symbol id="s-ok" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.5" fill="oklch(0.29 0.06 155)" stroke="oklch(0.82 0.16 155)" stroke-width="1.5"/><path d="M6.8 11.4l3 3 5.6-6.4" fill="none" stroke="oklch(0.82 0.16 155)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="s-info" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.5" fill="oklch(0.28 0.04 240)" stroke="oklch(0.78 0.07 240)" stroke-width="1.5"/><circle cx="7.4" cy="11" r="1.2" fill="oklch(0.78 0.07 240)"/><circle cx="11" cy="11" r="1.2" fill="oklch(0.78 0.07 240)"/><circle cx="14.6" cy="11" r="1.2" fill="oklch(0.78 0.07 240)"/></symbol>
+          <symbol id="s-none" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.5" fill="none" stroke="oklch(0.64 0.025 265)" stroke-width="1.5" stroke-dasharray="3 3"/><path d="M6.5 15.5l9-9" stroke="oklch(0.64 0.025 265)" stroke-width="1.5" stroke-linecap="round"/></symbol>
+        </defs>
+      </svg>
+
+      <div class="fs-head">
+        <span class="wordmark">Flagscope</span>
+        <span class="chip mono"><i></i>localhost:8000</span>
+        <span class="chip mono">shopper_0412</span>
+        <span class="sp"></span>
+        <button class="ibtn" id="expand" aria-label="Expand panel" title="Expand panel"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>
+        <button class="ibtn" aria-label="Close panel (dev only)" title="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+
+      <div class="tabs" role="tablist" id="tabs"></div>
+      <div class="fs-body" id="body" role="tabpanel" tabindex="0"></div>
+      <div class="fs-foot"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span id="foot">Development build only. Admin tokens are never stored.</span></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+// If the CDN is blocked, fall back to no-op motion so the UI still works.
+const A = window.anime || { animate:()=>({}), stagger:()=>0, createTimeline:()=>({}) };
+const { animate, createTimeline, stagger } = A;
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => [...r.querySelectorAll(s)];
+const ico = (id, cls='st') => `<svg class="${cls}" aria-hidden="true"><use href="#s-${id}"/></svg>`;
+const T = { fail:['Confirmed failure','b-fail'], warn:['Warning','b-warn'], info:['Insufficient evidence','b-info'], none:['Not observable','b-none'], ok:['Verified','b-ok'] };
+
+/* ---------------- mock state ---------------- */
+let fixed = { url:false, expo:false, metric:false };
+let tab = 'doctor';
+let openCheck = 'url';
+let overrides = { free_shipping_banner:null };
+let journeys = null;       // results once "run"
+let selCell = 'mobile|one_click';
+let feedTimer = null;
+
+const buildChecks = () => [
+  { id:'url', node:'send', status: fixed.url?'ok':'fail',
+    title: fixed.url ? 'Events reach your self-hosted server' : 'Events are sent to Flagsmith Cloud, not your server',
+    ev: fixed.url ? 'POST localhost:8000/api/v1/… → 2xx (last flush 19:42:08)' : 'POST events.api.flagsmith.com → 401 · SDK stopped tracking',
+    what:'Flags load from localhost:8000, but experiment events go to the default Cloud host. Cloud rejects your environment key with 401, and the SDK then disables event tracking without a visible error.',
+    why:'Every exposure and conversion after the first 401 is dropped. The experiment page in your server stays empty and looks like "no traffic".',
+    where:'init → eventProcessorConfig.eventsApiUrl (not set)',
+    repro:'Reload with the Network tab open. Filter "events", watch the 401.',
+    fix:[['ctx','flagsmith.init({'],['ctx','  environmentID, api: "http://localhost:8000/api/v1/",'],['add','+ eventProcessorConfig: { eventsApiUrl: "http://localhost:8000/api/" },'],['ctx','});']],
+    fixKey:'url' },
+  { id:'expo', node:'expose', status: fixed.expo?'ok':'fail',
+    title: fixed.expo ? 'Exposure recorded for checkout_flow' : 'checkout_flow is read, but no exposure is recorded',
+    ev: fixed.expo ? '$flag_exposure · shopper_0412 · variant one_click · 2xx' : 'getValue() ×12 · $flag_exposure ×0',
+    what:'The flag is read with getValue(). Only the experiment-aware read records an exposure event.',
+    why:'Without exposures Flagsmith cannot tell who saw which variant, so conversions have nothing to join against.',
+    where:'src/Checkout.tsx:41',
+    repro:'Open Events. Reload. Look for $flag_exposure: none appears.',
+    fix:[['del','- const v = flagsmith.getValue("checkout_flow");'],['add','+ const v = flagsmith.getExperimentFlag("checkout_flow");']],
+    fixKey:'expo' },
+  { id:'metric', node:'match', status: fixed.metric?'ok':'fail',
+    title: fixed.metric ? 'Conversion event matches a metric' : 'Conversion name does not match any metric',
+    ev: fixed.metric ? 'purchase_completed ↔ metric "Purchase completed"' : 'sent "purchase_complete" · nearest metric "purchase_completed"',
+    what:'Metric event names must match exactly. Your code sends purchase_complete; the experiment metric expects purchase_completed.',
+    why:'The conversions are accepted but never counted toward the primary metric.',
+    where:'src/Checkout.tsx:88 · metrics from experiments.json (read-only export)',
+    repro:'Compare the Events tab with the metric list in your export.',
+    fix:[['del','- flagsmith.trackEvent("purchase_complete");'],['add','+ flagsmith.trackEvent("purchase_completed");']],
+    fixKey:'metric' },
+  { id:'buf', node:'buffer', status: fixed.url?'ok':'info',
+    title: fixed.url ? 'Buffered events were flushed' : 'No successful flush has been seen yet',
+    ev: fixed.url ? '3 events flushed in 1 batch · buffer 0' : 'session 3m 12s · 0 flushes completed · 3 events buffered',
+    what: fixed.url ? 'The buffer drains on the 10 s interval.' : 'Events may simply not have reached the flush interval, or the request is failing. Flagscope cannot tell which from here.',
+    why:'Events still buffered when a tab closes can be lost.',
+    where:'event processor buffer (observed through request timing)',
+    repro:'Wait one flush interval and recheck.', fix:null },
+  { id:'en', node:'init', status:'ok', title:'Events are enabled', ev:'enableEvents: true', what:'The SDK was initialised with event tracking on.', why:'', where:'init options', repro:'', fix:null },
+  { id:'id', node:'id', status:'ok', title:'Identity is set before flags are read', ev:'identify("shopper_0412") → same id on 3 events', what:'The same identity is used for flag evaluation and events.', why:'', where:'', repro:'', fix:null },
+  { id:'wh', node:'ingest', status:'none', title:'Warehouse persistence', ev:'A 2xx from the events API is not proof of storage',
+    what:'The browser cannot see whether accepted events were stored and made queryable. Flagscope will not mark this green.',
+    why:'', where:'server side', repro:'Open the experiment in Flagsmith and check Results (updates at most every 5 min).', fix:null }
+];
+const ORDER = { fail:0, warn:1, info:2, none:3, ok:4 };
+const POS = { init:0,id:1,eval:2,expose:3,buffer:4,send:5,ingest:6,match:7 };
+const byOrder = (a,b)=> ORDER[a.status]-ORDER[b.status] || POS[a.node]-POS[b.node];
+
+/* ---------------- pipeline ---------------- */
+const NODES = [['init','Init'],['id','Identity'],['eval','Eval'],['expose','Expose'],['buffer','Buffer'],['send','Send'],['ingest','Ingest'],['match','Match']];
+function nodeStatus(checks){
+  const m = { eval:'ok' };
+  checks.forEach(c => m[c.node] = c.status);
+  return m;
+}
+function pipelineSVG(checks){
+  const st = nodeStatus(checks), W=440, pad=28, step=(W-2*pad)/(NODES.length-1), y=34;
+  const col = { ok:'var(--ok)', fail:'var(--fail)', info:'var(--info)', none:'var(--mute)', warn:'var(--warn)' };
+  let s = `<svg viewBox="0 0 ${W} 82" role="img" aria-label="Experiment pipeline from init to metric match">`;
+  s += `<line x1="${pad}" y1="${y}" x2="${W-pad}" y2="${y}" stroke="var(--line)" stroke-width="2"/>`;
+  s += `<line id="lit" x1="${pad}" y1="${y}" x2="${pad}" y2="${y}" stroke="var(--brand)" stroke-width="2.5" stroke-linecap="round"/>`;
+  NODES.forEach(([k,l],i)=>{
+    const x = pad+i*step, c = st[k]||'ok';
+    const bad = c==='fail';
+    s += `<g data-n="${k}" data-i="${i}" style="opacity:.35">
+      <circle cx="${x}" cy="${y}" r="${bad?10:8}" fill="var(--bg)" stroke="${col[c]}" stroke-width="2" ${c==='none'?'stroke-dasharray="3 3"':''}/>
+      ${c==='ok'?`<path d="M${x-3.2} ${y+.4}l2.4 2.4 4.2-4.8" fill="none" stroke="${col[c]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`:''}
+      ${bad?`<path d="M${x-3.4} ${y-3.4}l6.8 6.8M${x+3.4} ${y-3.4}l-6.8 6.8" stroke="${col[c]}" stroke-width="1.8" stroke-linecap="round"/>`:''}
+      ${c==='info'?`<circle cx="${x}" cy="${y}" r="2" fill="${col[c]}"/>`:''}
+      <text x="${x}" y="${y+28}" text-anchor="middle" class="${bad?'lbl-bad':'lbl-ok'}">${l}</text></g>`;
+  });
+  s += `<circle id="pulse" cx="${pad}" cy="${y}" r="5" fill="var(--brand)"/></svg>`;
+  return s;
+}
+function runPulse(checks){
+  const svg = $('.pipe svg'); if(!svg) return;
+  const st = nodeStatus(checks), pad=28, step=(440-2*pad)/(NODES.length-1);
+  let stop = NODES.length-1;
+  for(let i=0;i<NODES.length;i++){ if((st[NODES[i][0]]||'ok')==='fail'){ stop=i; break; } }
+  const groups = $$('g[data-n]', svg), lit=$('#lit',svg), pulse=$('#pulse',svg);
+  const final = i => groups[i].style.opacity = (i<=stop?1:.38);
+  if(reduce){ groups.forEach((g,i)=>final(i)); lit.setAttribute('x2',pad+stop*step); pulse.setAttribute('cx',pad+stop*step); return; }
+  const o = { x:pad };
+  animate(o,{ x: pad+stop*step, duration: 300+stop*260, ease:'inOutQuad',
+    onUpdate:()=>{ pulse.setAttribute('cx',o.x); lit.setAttribute('x2',o.x);
+      groups.forEach((g,i)=>{ if(o.x >= pad+i*step-1 && g.style.opacity!=='1' && i<=stop){ g.style.opacity=1; animate(g,{scale:[1.0,1.0]}); } }); },
+    onComplete:()=>{ groups.forEach((g,i)=>g.style.opacity=(i<=stop?1:.38));
+      const bad = groups[stop].querySelector('circle');
+      if((st[NODES[stop][0]])==='fail'){ animate(pulse,{ r:[5,13,5], opacity:[1,.2,1], duration:900, ease:'outExpo', loop:2 }); }
+      else animate(pulse,{ r:[5,9,5], duration:700, ease:'outExpo' }); } });
+}
+
+/* ---------------- tabs ---------------- */
+const TABS = [
+  ['flags','Flags','<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'],
+  ['exp','Experiments','<path d="M9 3h6M10 3v6L5 19a1.5 1.5 0 0 0 1.3 2h11.4A1.5 1.5 0 0 0 19 19l-5-10V3"/>'],
+  ['events','Events','<path d="M3 12h4l3-8 4 16 3-8h4"/>'],
+  ['doctor','Doctor','<path d="M12 21s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.600-7 10-7 10z"/>'],
+  ['journeys','Journeys','<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.500"/>']
+];
+function renderTabs(){
+  const c = buildChecks(), bad = c.filter(x=>x.status==='fail').length;
+  $('#tabs').innerHTML = TABS.map(([k,l,p])=>`<button class="tab" role="tab" id="tab-${k}" aria-selected="${tab===k}" data-k="${k}"><svg class="i" viewBox="0 0 24 24">${p}</svg><span class="lb">${l}</span>${k==='doctor'?`<span class="n ${bad?'':'ok'}">${bad||'✓'}</span>`:''}</button>`).join('')+'<span class="tab-ink" id="ink"></span>';
+  moveInk(false);
+}
+function moveInk(anim=true){
+  const t = $('#tab-'+tab), ink=$('#ink'); if(!t) return;
+  const l = t.offsetLeft+10, w = t.offsetWidth-20;
+  if(anim && !reduce) animate(ink,{ left:l, width:w, duration:380, ease:'outExpo' }); else { ink.style.left=l+'px'; ink.style.width=w+'px'; }
+}
+$('#tabs').addEventListener('click', e=>{ const b=e.target.closest('.tab'); if(!b) return; tab=b.dataset.k; renderTabs(); render(); });
+$('#tabs').addEventListener('keydown', e=>{ const i=TABS.findIndex(t=>t[0]===tab); if(e.key==='ArrowRight'||e.key==='ArrowLeft'){ tab=TABS[(i+(e.key==='ArrowRight'?1:TABS.length-1))%TABS.length][0]; renderTabs(); render(); $('#tab-'+tab).focus(); } });
+
+/* ---------------- views ---------------- */
+function enter(sel){ if(reduce) return; animate($$(sel,$('#body')),{ opacity:[.55,1], translateY:[6,0], delay:stagger(35), duration:420, ease:'outExpo' }); }
+
+function viewDoctor(){
+  const checks = buildChecks().sort(byOrder);
+  const n = s => checks.filter(c=>c.status===s).length;
+  const bad = n('fail');
+  const verdict = bad
+    ? `Results from this experiment <em>can't be trusted</em> yet.`
+    : `Instrumentation checks pass. <em>Your server is accepting exposures.</em>`;
+  const lede = bad
+    ? `${bad} checks fail. They are listed in pipeline order: nothing downstream of the first failure can be trusted until it is fixed.`
+    : `Everything Flagscope can observe is verified. Persistence in the warehouse cannot be seen from the browser; confirm it on the experiment's Results page.`;
+  return `
+    <h1 class="verdict ${bad?'':'good'}" style="margin:0">${verdict}</h1>
+    <p class="lede">${lede}</p>
+    <div class="tally">
+      <span><i class="dot" style="background:var(--fail)"></i>${n('fail')} failing</span>
+      <span><i class="dot" style="background:var(--info)"></i>${n('info')} insufficient evidence</span>
+      <span><i class="dot" style="background:var(--mute)"></i>${n('none')} not observable</span>
+      <span><i class="dot" style="background:var(--ok)"></i>${n('ok')} verified</span>
+    </div>
+    <div class="pipe">${pipelineSVG(checks)}
+      <div class="pipe-cap"><span>${bad?"Pipeline stops at the first failing stage.":"Every observable stage passes. Ingest cannot be seen from here."}</span><button id="recheck">Recheck all</button></div>
+    </div>
+    <ul class="checks">${checks.map(c=>`
+      <li class="check ${openCheck===c.id?'open':''}" data-id="${c.id}">
+        <button class="hd" aria-expanded="${openCheck===c.id}">${ico(c.status)}<span><span class="ttl">${c.title}</span><div class="ev">${c.ev}</div></span><span class="badge ${T[c.status][1]}">${T[c.status][0]}</span></button>
+        <div class="detail">
+          <dl>
+            <dt>What</dt><dd>${c.what}</dd>
+            ${c.why?`<dt>Why it matters</dt><dd>${c.why}</dd>`:''}
+            ${c.where?`<dt>Where</dt><dd><code>${c.where}</code></dd>`:''}
+            ${c.repro?`<dt>Reproduce</dt><dd>${c.repro}</dd>`:''}
+          </dl>
+          ${c.fix && c.status==='fail' ? `<div class="diff" aria-label="Suggested fix">${c.fix.map(([k,t])=>`<div class="${k}">${t.replace(/</g,'&lt;')}</div>`).join('')}</div>
+            <div class="actions"><button class="btn pri" data-fix="${c.fixKey}">Recheck after fixing</button><span class="note">Demo: this button simulates you applying the fix.</span></div>`:''}
+        </div>
+      </li>`).join('')}
+    </ul>`;
+}
+
+function viewFlags(){
+  const rows = [
+    ['checkout_flow','multivariate','one_click',true,'experiment'],
+    ['free_shipping_banner','boolean', overrides.free_shipping_banner===null?'on':(overrides.free_shipping_banner?'on':'off'), overrides.free_shipping_banner===null?true:overrides.free_shipping_banner, ''],
+    ['dark_mode','boolean','off',false,'']
+  ];
+  return `
+    <table class="tbl"><thead><tr><th>Flag</th><th>Value</th><th>State</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td><span class="mono">${r[0]}</span>${r[4]?` <span class="badge b-brand">experiment</span>`:''}${r[0]==='free_shipping_banner'&&overrides.free_shipping_banner!==null?` <span class="badge b-warn">local override</span>`:''}<div class="note">${r[1]}</div></td><td class="mono">${r[2]}</td>
+      <td>${r[1]==='boolean'&&r[0]==='free_shipping_banner'?`<button class="toggle" role="switch" aria-checked="${r[3]}" aria-label="Local override for free_shipping_banner" id="ovr"></button>`:`<span class="toggle" aria-hidden="true" style="opacity:.55" ${r[3]?'aria-checked="true"':''}></span>`}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="ovr ${overrides.free_shipping_banner!==null?'on':''}">Local override on <code>free_shipping_banner</code>. This changes only your browser. Flagsmith is not touched. <button id="clrovr" style="text-decoration:underline;text-underline-offset:3px">Clear</button></div>
+    <h2 class="t" style="margin-top:24px">Identity</h2>
+    <dl class="kv"><dt>Identity</dt><dd class="mono">shopper_0412</dd><dt>Traits</dt><dd class="mono">plan=free, country=IN</dd><dt>Last evaluation</dt><dd>Remote, 12 s ago <span class="note">(from the SDK's own timestamp)</span></dd></dl>`;
+}
+
+function viewExp(){
+  const ex = fixed.expo;
+  return `
+    <h2 class="t">checkout_flow_v1</h2>
+    <dl class="kv">
+      <dt>Flag</dt><dd class="mono">checkout_flow</dd>
+      <dt>Status</dt><dd>Running <span class="note">from experiments.json export, not live</span></dd>
+      <dt>Identity</dt><dd class="mono">shopper_0412</dd>
+      <dt>Variant received</dt><dd class="mono">one_click</dd>
+      <dt>Enrolled</dt><dd>${ex?`<span class="badge b-ok">Verified</span> exposure sent`:`<span class="badge b-info">Insufficient evidence</span> a variant value alone does not prove enrollment`}</dd>
+      <dt>Exposure event</dt><dd>${ex?'<span class="mono">$flag_exposure</span> · 2xx':'<span class="badge b-fail">Not recorded</span>'}</dd>
+      <dt>Primary metric</dt><dd class="mono">purchase_completed</dd>
+    </dl>
+    <div class="actions" style="margin-top:18px"><button class="btn" id="force">Force variant locally</button><span class="note">Labelled as an override in every report.</span></div>`;
+}
+
+const FEED = [
+  ['page_view','event'],['add_to_cart','event'],['purchase_complete','conv']
+];
+let feedRows = [];
+function seedFeed(){
+  feedRows = [];
+  const t0 = [19,41,12];
+  const mk=(s,nm,type,status)=>({t:`19:41:${String(12+s).padStart(2,'0')}`,nm,type,status});
+  feedRows.push(mk(0,'page_view','event','buf'), mk(3,'add_to_cart','event','buf'), mk(9,'purchase_complete','conv','buf'));
+}
+function evStatus(r){
+  if(!fixed.url) return r.status==='buf'?['Buffered','b-info']:['401 · dropped','b-fail'];
+  return ['2xx accepted','b-ok'];
+}
+function viewEvents(){
+  const flushed = fixed.url;
+  return `
+    <div class="buf"><span>Buffer <b>${flushed?0:feedRows.filter(r=>r.status==='buf').length}</b></span><span>Last flush <b>${flushed?'19:42:08':'never'}</b></span><span>Tracking <b style="color:${flushed?'var(--ok)':'var(--fail)'}">${flushed?'on':'stopped (401)'}</b></span></div>
+    <div class="feed" id="feed">${feedRows.map(r=>{const s=evStatus(r);return `<div class="ev-row"><span class="tm">${r.t}</span><span class="nm">${r.nm}<span class="id">shopper_0412 · ${r.type==='expo'?'exposure':r.type==='conv'?'conversion':'custom'}</span></span><span class="badge ${s[1]}">${s[0]}</span></div>`}).join('')}</div>
+    <p class="note" style="margin-top:14px">Accepted by the server is not the same as stored in the warehouse. Mock events for the design demo.</p>`;
+}
+
+/* journeys */
+const PERSONAS = [
+  ['first','First-time shopper','Guest checkout, reads shipping'],
+  ['return','Returning shopper','Saved card, one-click expected'],
+  ['impatient','Impatient shopper','Fastest path, no scrolling'],
+  ['mobile','Mobile-first shopper','390 × 844, touch only'],
+  ['a11y','Accessibility-focused','Keyboard and screen-reader names']
+];
+const RESULT = {
+  'first|control':['ok','Paid in 6.1 s','nat'],'first|one_click':['ok','Paid in 4.2 s','nat'],
+  'return|control':['ok','Paid in 3.0 s','nat'],'return|one_click':['ok','Paid in 2.1 s','forced'],
+  'impatient|control':['ok','Paid in 2.8 s','nat'],'impatient|one_click':['ok','Paid in 1.9 s','nat'],
+  'mobile|control':['ok','Paid in 4.4 s','forced'],'mobile|one_click':['fail','Pay button covered','nat'],
+  'a11y|control':['ok','Paid in 7.9 s','nat'],'a11y|one_click':['fail','Pay has no name','nat']
+};
+const STEPS = {
+  'mobile|one_click':{ title:'Mobile-first shopper · one_click', bad:'Step 5: click on "Pay" blocked. The free-shipping banner covers the button at 390 px.', phone:'', cmd:'npx flagscope journey --persona mobile --variant one_click --seed 17',
+    steps:[['Open /checkout','410 ms'],['Variant resolved: one_click','natural, id shopper_j_0017'],['Cart shows 1 item','120 ms'],['Scroll to payment','260 ms'],['Click "Pay $48.00"','timeout 5000 ms'],['Confirm order page','skipped']], err:'locator.click: element intercepted by <div class="shipping-banner">' },
+  'a11y|one_click':{ title:'Accessibility-focused · one_click', bad:'Step 4: the one-click Pay control exposes no accessible name.', phone:'a11y', cmd:'npx flagscope journey --persona a11y --variant one_click --seed 17',
+    steps:[['Open /checkout','380 ms'],['Variant resolved: one_click','natural, id shopper_j_0021'],['Tab to payment control','5 tabs'],['Find control by role "button" and name','not found'],['Confirm order page','skipped']], err:'getByRole("button", { name: /pay/i }): 0 elements. Found 1 button with empty name.' }
+};
+const GENERIC = (k)=>{ const [p,v]=k.split('|'); const pp=PERSONAS.find(x=>x[0]===p)[1]; const r=RESULT[k];
+  return { title:`${pp} · ${v}`, bad:null, cmd:`npx flagscope journey --persona ${p} --variant ${v} --seed 17`, steps:[['Open /checkout','400 ms'],['Variant resolved: '+v, r[2]==='nat'?'natural assignment':'forced via local override'],['Fill details','1.1 s'],['Click "Pay"','ok'],['Order confirmed',r[1].replace('Paid in ','')]], err:null, phone:'none' } };
+
+function cellHTML(p,v){
+  const k=`${p}|${v}`, r = journeys && journeys[k];
+  if(!r) return `<button class="cell" data-k="${k}" aria-pressed="${selCell===k}"><span class="pend"></span><span>Not run</span></button>`;
+  const res = RESULT[k];
+  return `<button class="cell" data-k="${k}" aria-pressed="${selCell===k}">${ico(res[0])}<span>${res[0]==='ok'?'Passed':'Failed'}<small>${res[2]==='forced'?'forced override':'natural'}</small></span></button>`;
+}
+function detailHTML(){
+  const d = STEPS[selCell] || GENERIC(selCell);
+  const ran = journeys && journeys[selCell];
+  if(!ran) return `<h2 class="t">Run detail</h2><p class="lede">Run the journeys to see steps, screenshots and a reproducible command for every cell.</p>`;
+  const failIdx = d.bad ? d.steps.findIndex(s=>/not found|timeout/.test(s[1])) : -1;
+  return `
+    <h2 class="t">${d.title}</h2>
+    ${d.bad?`<p class="lede" style="color:var(--text)">${d.bad}</p>`:`<p class="lede">All steps passed for this persona and variant.</p>`}
+    <ol class="steps">${d.steps.map((s,i)=>`<li class="${i===failIdx?'bad':(failIdx>=0&&i>failIdx?'skip':'')}"><span class="n">${i+1}</span><span>${s[0]}</span><span class="ms">${s[1]}</span></li>`).join('')}</ol>
+    ${d.bad?`<div class="shot"><div class="phone ${d.phone==='a11y'?'a11y':''}"><div class="ph-h">Parcel</div><div class="ph-r"><span>Linen overshirt</span><span>$48</span></div><div class="ph-r"><span>Shipping</span><span>$0</span></div><div class="ph-pay">Pay $48.00</div>${d.phone==='a11y'?'':'<div class="ph-ban">Free shipping on orders over $30</div>'}<div class="ph-ring"></div></div>
+      <div style="min-width:0"><div class="note" style="margin-bottom:6px">Failure screenshot (mock)</div><div class="code-line">${d.err.replace(/</g,'&lt;')}</div>
+      <div class="note" style="margin:10px 0 4px">Why flag-value inspection misses this</div><div style="font-size:13px;color:var(--dim)">${selCell.startsWith('mobile')?'The variant is correct and the flag is on. The break comes from two flags colliding at one viewport.':'The variant renders. Its markup lacks a label that only a role-based check notices.'}</div></div></div>`:''}
+    <div class="note" style="margin:${d.bad?'4px':'16px'} 0 6px">Reproduce</div>
+    <div class="code-line"><span class="k">$</span> ${d.cmd}</div>
+    <div class="actions"><button class="btn">Open trace</button><button class="btn">Copy report (JSON)</button></div>`;
+}
+function viewJourneys(){
+  const done = journeys ? Object.keys(journeys).length : 0, forced = journeys? Object.keys(journeys).filter(k=>RESULT[k][2]==='forced').length : 0, fails = journeys? Object.keys(journeys).filter(k=>RESULT[k][0]==='fail').length:0;
+  return `
+    <div class="jgrid">
+      <div>
+        <div class="actions" style="margin:0 0 6px"><button class="btn pri" id="runall">${journeys&&done===10?'Run again':'Run all journeys'}</button><span class="note">${journeys?`${done} of 10 cells · ${fails} failing · ${forced} forced by override`:'5 personas × 2 variants. Deterministic checks.'}</span></div>
+        <div class="bar" aria-hidden="true"><i id="prog"></i></div>
+        <table class="matrix"><thead><tr><th>Persona</th><th>control</th><th>one_click</th></tr></thead><tbody>
+        ${PERSONAS.map(p=>`<tr><td class="p">${p[1]}<small>${p[2]}</small></td><td>${cellHTML(p[0],'control')}</td><td>${cellHTML(p[0],'one_click')}</td></tr>`).join('')}
+        </tbody></table>
+        <div class="boundary">This is pre-launch QA. A synthetic task success rate is not a conversion rate and says nothing about how real people will behave. It never replaces your experiment.</div>
+      </div>
+      <div id="jdetail">${detailHTML()}</div>
+    </div>`;
+}
+
+/* ---------------- render + events ---------------- */
+function render(){
+  const b = $('#body');
+  b.innerHTML = ({doctor:viewDoctor,flags:viewFlags,exp:viewExp,events:viewEvents,journeys:viewJourneys})[tab]();
+  $('#foot').textContent = tab==='journeys' ? 'Journeys run in a separate Playwright process against your dev server. Test traffic is labelled.' : 'Development build only. Admin tokens are never stored.';
+  if(tab==='doctor'){ runPulse(buildChecks().sort(byOrder)); enter('.check'); }
+  else enter(tab==='journeys' ? '.matrix tr' : (tab==='events' ? '.ev-row' : '.tbl tr, .kv dt, .kv dd'));
+  clearInterval(feedTimer);
+  if(tab==='events' && fixed.url) startFeed();
+  requestAnimationFrame(()=>moveInk(false));
+}
+function startFeed(){
+  const names=[['$flag_exposure','expo'],['page_view','event'],['add_to_cart','event'],[fixed.metric?'purchase_completed':'purchase_complete','conv']];
+  let i=0;
+  feedTimer=setInterval(()=>{
+    const [nm,type]=names[i++%names.length]; if(nm==='$flag_exposure'&&!fixed.expo) return;
+    const d=new Date(); const t=[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');
+    feedRows.unshift({t,nm,type,status:'ok'}); feedRows=feedRows.slice(0,40);
+    const feed=$('#feed'); if(!feed) return;
+    const s=evStatus({status:'ok'});
+    const row=document.createElement('div'); row.className='ev-row';
+    row.innerHTML=`<span class="tm">${t}</span><span class="nm">${nm}<span class="id">shopper_${String(400+i).padStart(4,'0')} · ${type==='expo'?'exposure':type==='conv'?'conversion':'custom'} · simulated</span></span><span class="badge ${s[1]}">${s[0]}</span>`;
+    feed.prepend(row); if(!reduce) animate(row,{opacity:[.55,1],translateY:[-8,0],duration:380,ease:'outExpo'});
+  },1800);
+}
+
+$('#body').addEventListener('click', e=>{
+  const hd = e.target.closest('.check>button.hd');
+  if(hd){ const id=hd.parentElement.dataset.id; openCheck = openCheck===id?null:id; $$('.check').forEach(c=>{ const o=c.dataset.id===openCheck; c.classList.toggle('open',o); c.querySelector('.hd').setAttribute('aria-expanded',o); }); return; }
+  const fx = e.target.closest('[data-fix]');
+  if(fx){ const k=fx.dataset.fix; fx.disabled=true; fx.innerHTML='<span class="spin"></span>Rechecking…';
+    setTimeout(()=>{ fixed[k]=true; if(k==='url') { /* url fix also unblocks the SDK */ } openCheck = buildChecks().sort(byOrder).find(c=>c.status==='fail')?.id||null; renderTabs(); render(); }, 900); return; }
+  if(e.target.id==='recheck'){ runPulse(buildChecks().sort(byOrder)); return; }
+  if(e.target.id==='ovr'){ overrides.free_shipping_banner = !(overrides.free_shipping_banner===null?true:overrides.free_shipping_banner); render(); return; }
+  if(e.target.id==='clrovr'){ overrides.free_shipping_banner=null; render(); return; }
+  if(e.target.id==='force'){ e.target.textContent='Forced: one_click (local override)'; e.target.disabled=true; return; }
+  const cell = e.target.closest('.cell');
+  if(cell){ selCell=cell.dataset.k; $$('.cell').forEach(c=>c.setAttribute('aria-pressed',c.dataset.k===selCell)); $('#jdetail').innerHTML=detailHTML(); if(!reduce) animate($$('#jdetail > *'),{opacity:[.55,1],translateY:[6,0],delay:stagger(40),duration:380,ease:'outExpo'}); return; }
+  if(e.target.id==='runall'){ runJourneys(); }
+});
+
+function runJourneys(){
+  journeys = {}; const keys=[]; PERSONAS.forEach(p=>['control','one_click'].forEach(v=>keys.push(`${p[0]}|${v}`)));
+  const btn=$('#runall'); btn.disabled=true; btn.innerHTML='<span class="spin"></span>Running…';
+  let i=0;
+  const step=()=>{ if(i>=keys.length){ btn.disabled=false; btn.textContent='Run again'; render(); return; }
+    journeys[keys[i]]=true; i++;
+    const prog=$('#prog'); if(prog) prog.style.width=(i/keys.length*100)+'%';
+    const td=$$('.cell').find(c=>c.dataset.k===keys[i-1]); if(td){ td.outerHTML = cellHTML(...keys[i-1].split('|')); const nc=$$('.cell').find(c=>c.dataset.k===keys[i-1]); if(nc&&!reduce) animate(nc,{opacity:[.55,1],scale:[.96,1],duration:360,ease:'outExpo'}); }
+    $('#jdetail').innerHTML = detailHTML();
+    setTimeout(step, reduce?10:420); };
+  step();
+}
+
+$('#expand').addEventListener('click',()=>{ const w=$('#fs').classList.toggle('wide'); $('#expand').setAttribute('aria-label',w?'Collapse panel':'Expand panel'); setTimeout(()=>{moveInk(false); if(tab==='journeys') render();},w?460:460); });
+$('#reset').addEventListener('click',()=>{ fixed={url:false,expo:false,metric:false}; journeys=null; overrides.free_shipping_banner=null; openCheck='url'; seedFeed(); renderTabs(); render(); });
+addEventListener('resize',()=>moveInk(false));
+
+/* boot */
+seedFeed(); renderTabs(); render();
+if(!reduce) animate('#fs',{ translateX:[40,0], duration:700, ease:'outExpo' });
+document.fonts && document.fonts.ready.then(()=>moveInk(false));
+</script>
+</body>
+</html>
