@@ -1,0 +1,12 @@
+{
+  "name": "demo-shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=esm --sourcemap --outfile=public/app.js",
+    "start": "npm run build && node server.mjs",
+    "journeys": "node journeys/run.mjs"
+  },
+  "dependencies": { "@flagsmith/flagsmith": "12.6.0", "flagscope": "*" },
+  "devDependencies": { "esbuild": "^0.25.0", "playwright": "^1.50.0" }
+}

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hearth & Loom — checkout (Flagscope demo app)</title>
+<style>
+body{margin:0;background:#f6f4ef;color:#23201a;font:16px/1.5 Georgia,serif}
+header{padding:18px 6vw;border-bottom:1px solid #ddd6c7;display:flex;justify-content:space-between;align-items:baseline}
+header b{font:700 20px Georgia,serif}
+header small{font:13px system-ui;color:#7a7366}
+main{padding:36px 6vw;max-width:880px}
+h1{font:700 30px/1.1 Georgia,serif;margin:0 0 6px}
+.sub{color:#7a7366;font:14px system-ui}
+.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:36px;margin-top:28px}
+.row{display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #ddd6c7;font:15px system-ui}
+.row.total{font-weight:600;border-bottom:0}
+.pay{margin-top:18px;width:100%;padding:15px;border-radius:8px;background:#1f5d3b;color:#fff;font:600 16px system-ui;border:0;cursor:pointer}
+.pay:hover{background:#184a2f}
+.pay.oneclick{background:#23201a}
+.ship{margin-top:12px;font:13px system-ui;color:#7a7366}
+.done{margin-top:18px;padding:14px;border-radius:8px;background:#e7f0e9;color:#1f5d3b;font:600 15px system-ui}
+.lab{margin-top:26px;padding:8px 12px;border:1px dashed #b8ae98;border-radius:6px;font:12px ui-monospace,Menlo,monospace;color:#7a7366}
+@media (max-width:640px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><b>Hearth &amp; Loom</b><small>Lab app: deliberately mis-configured Flagsmith experiment</small></header>
+<main id="app"><p class="sub">Loading…</p></main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

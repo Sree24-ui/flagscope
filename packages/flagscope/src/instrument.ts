@@ -29,7 +29,8 @@ export interface InstrumentOptions {
 }
 
 
-export function instrument(flagsmith: FlagsmithLike, opts: InstrumentOptions = {}) {
+export function instrument(flagsmith: FlagsmithLike, initial: InstrumentOptions = {}) {
+  const opts: InstrumentOptions = { ...initial }
   const limit = opts.limit ?? 500
   const now = opts.now ?? (() => Date.now())
   const http: HttpRecord[] = []
@@ -121,6 +122,8 @@ export function instrument(flagsmith: FlagsmithLike, opts: InstrumentOptions = {
       return { now: now(), sdkVersion: opts.sdkVersion, apiUrl: opts.apiUrl, eventsEnabled: !!flagsmith.eventsEnabled, identity: identityOf(), flags: readFlags(), http: [...http], calls: [...calls], logs: [...logs], metricEvents: opts.metricEvents }
     },
     /** Forget everything observed so far, so a re-check only reflects behaviour after a fix. */
+    /** Update options that are only known after your own config loads (apiUrl, metricEvents, sdkVersion). */
+    configure(next: Pick<InstrumentOptions, 'apiUrl' | 'metricEvents' | 'sdkVersion'>) { Object.assign(opts, next); emit() },
     reset() { http.length = 0; calls.length = 0; logs.length = 0; emit() },
     subscribe(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn) },
     dispose() { restoreConsole?.(); listeners.clear() },

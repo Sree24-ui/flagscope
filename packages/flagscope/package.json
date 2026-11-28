@@ -7,15 +7,28 @@
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }, "./doctor": { "types": "./dist/doctor.d.ts", "import": "./dist/doctor.js" } },
-  "files": ["dist", "README.md"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./doctor": {
+      "types": "./dist/doctor.d.ts",
+      "import": "./dist/doctor.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "bundle": "esbuild src/index.ts --bundle --format=esm --outfile=dist/flagscope.bundle.js --minify",
+    "build": "esbuild src/index.ts src/doctor.ts --bundle --splitting --format=esm --outdir=dist --target=es2022 && tsc -p tsconfig.build.json --emitDeclarationOnly",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
-  "peerDependencies": { "@flagsmith/flagsmith": ">=12.6.0 <13" },
+  "peerDependencies": {
+    "@flagsmith/flagsmith": ">=12.6.0 <13"
+  },
   "devDependencies": {
     "@flagsmith/flagsmith": "12.6.0",
     "esbuild": "^0.25.0",

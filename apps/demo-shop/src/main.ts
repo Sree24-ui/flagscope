@@ -1,0 +1,55 @@
+import flagsmith from '@flagsmith/flagsmith'
+import { mountFlagscope } from 'flagscope'
+
+interface Cfg { enableEvents: boolean; eventsApiUrl: string; useExperimentFlag: boolean; metricName: string; envKey: string; apiUrl: string; metricEvents: string[] }
+const params = new URLSearchParams(location.search)
+let identity = params.get('identity') ?? ''
+let cfg: Cfg
+const app = document.getElementById('app')!
+let purchased = false
+
+const getCfg = async (): Promise<Cfg> => (await fetch('/lab/config')).json()
+
+const scope = mountFlagscope(flagsmith as any, {
+  sdkVersion: '12.6.0', startOpen: params.get('scope') !== '0',
+  // Recheck replays the user flow (page load + one purchase) so every stage gets fresh evidence.
+  rerun: async () => { purchased = false; await boot(); document.getElementById('pay')?.click(); await new Promise((r) => setTimeout(r, 1500)) },
+  serverEvidence: async () => (await fetch('/lab/server-evidence')).json(),
+  journeys: async () => { const r = await fetch('/lab/journeys'); return r.ok ? r.json() : undefined },
+  applyFix: Object.fromEntries([
+    ['exposure', 'Use getExperimentFlag'], ['variant-name', 'Name the variant in Flagsmith'], ['events-endpoint', 'Point eventsApiUrl at /api/'],
+    ['events-delivery', 'Point eventsApiUrl at /api/'], ['metric-names', 'Rename the event to match the metric'], ['events-enabled', 'Enable events'],
+  ].map(([id, label]) => [id, { label: label!, run: async () => { const r = await fetch(`/lab/fix/${id}`, { method: 'POST' }); if (!r.ok) throw new Error(await r.text()) } }])),
+})
+;(window as any).__flagscope = scope
+
+async function boot() {
+  cfg = await getCfg()
+  scope.configure({ apiUrl: cfg.apiUrl, metricEvents: cfg.metricEvents })
+  if (!identity) identity = (cfg as any).identities[params.get('as') === 'control' ? 'control' : 'variant']
+  await flagsmith.init({
+    environmentID: cfg.envKey, api: cfg.apiUrl, identity, fetch: scope.fetch as any,
+    enableEvents: cfg.enableEvents,
+    ...(cfg.enableEvents ? { eventProcessorConfig: { eventsApiUrl: cfg.eventsApiUrl, flushInterval: 4000 } } : {}),
+  } as any)
+  render()
+}
+
+function render() {
+  // THE BUG LIVES HERE (lab): reading an experiment flag with getValue never records an exposure.
+  const variant = cfg.useExperimentFlag ? (flagsmith as any).getExperimentFlag('checkout_flow')?.value : flagsmith.getValue('checkout_flow')
+  const oneClick = variant === 'one_click'
+  app.innerHTML = `<h1>Checkout</h1><div class="sub">Order #4821 · 2 items</div>
+  <div class="grid"><div><div class="row"><span>Linen throw, oat</span><span>$84.00</span></div><div class="row"><span>Stoneware mug ×2</span><span>$36.00</span></div><div class="row total"><span>Total</span><span>$120.00</span></div></div>
+  <div><button class="pay ${oneClick ? 'oneclick' : ''}" id="pay" data-testid="pay" data-variant="${oneClick ? 'one_click' : 'standard'}">${oneClick ? 'Buy with 1 click' : 'Continue to payment'}</button><div class="ship">Free shipping over $100</div><div id="result"></div></div></div>
+  <div class="lab" data-testid="lab-note">identity ${identity} · variant shown: ${oneClick ? 'one_click' : 'standard'} · synthetic lab app</div>`
+  document.getElementById('pay')!.addEventListener('click', async () => {
+    if (purchased) return
+    purchased = true
+    flagsmith.trackEvent(cfg.metricName, { value: 120 } as any)
+    await flagsmith.flushEvents()
+    document.getElementById('result')!.innerHTML = '<div class="done" data-testid="done">Order placed. Thank you.</div>'
+  })
+}
+
+boot().catch((e) => { app.innerHTML = `<p class="sub">Failed to boot: ${String(e?.message ?? e)}</p>` })

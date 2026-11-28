@@ -34,6 +34,9 @@ export function checkEventsEndpoint(s: Snapshot): Finding {
   const toCloud = dests.includes(CLOUD_EVENTS_HOST)
   if (toCloud && apiHost && !isFlagsmithCloud(apiHost)) return f('events-endpoint', 'fail', 'Events endpoint', { ...base, what: `Flags come from ${apiHost}, but events are sent to Flagsmith Cloud (${CLOUD_EVENTS_HOST}).`, evidence: ev.map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'Set `eventProcessorConfig.eventsApiUrl` to your Flagsmith API URL ending in `/api/` (Flagsmith-database warehouse) or to your ingestion service URL.' })
   if (apiHost && !dests.includes(apiHost) && !(isFlagsmithCloud(apiHost) && dests.every(isFlagsmithCloud))) return f('events-endpoint', 'warn', 'Events endpoint', { ...base, what: `Events go to ${dests.join(', ')}, not to the flags host ${apiHost}.`, evidence: ev.map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'Fine if that is your ingestion service. Otherwise point `eventsApiUrl` at your Flagsmith API URL ending in `/api/`.' })
+  const expectedPath = (() => { try { return new URL('events', new URL(s.apiUrl ?? '')).pathname } catch { return '' } })()
+  const sameHostWrongPath = expectedPath ? ev.filter((e) => host(e.url) === apiHost && new URL(e.url).pathname !== expectedPath) : []
+  if (sameHostWrongPath.length) return f('events-endpoint', 'fail', 'Events endpoint', { ...base, what: `Events go to ${new URL(sameHostWrongPath[0]!.url).pathname} on the flags server, but that server receives them at ${expectedPath}.`, evidence: sameHostWrongPath.slice(0, 2).map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'The SDK appends v1/events itself, so set eventProcessorConfig.eventsApiUrl to the flags server URL ending in /api/.' })
   return f('events-endpoint', 'pass', 'Events endpoint', { ...base, what: `Events are sent to ${dests.join(', ')}.`, evidence: ev.slice(-3).map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'None needed.' })
 }
 
@@ -125,7 +128,8 @@ export function checkWarehouse(s: Snapshot): Finding {
   return f('warehouse', 'pass', 'Warehouse persistence', { ...base, what: 'Every event name seen in this session is stored in the warehouse.', evidence: [`stored: ${stored.join(', ')}`], repro: 'GET warehouse-connections/<id>/events/.', fix: 'None needed.' })
 }
 
-export const CHECKS = [checkEventsEnabled, checkEventsEndpoint, checkEventsDelivery, checkIdentity, checkExposure, checkVariantName, checkMetricNames, checkBuffer, checkWarehouse]
+/** Pipeline order: the first failing check is where the signal stops. */
+export const CHECKS = [checkEventsEnabled, checkIdentity, checkExposure, checkVariantName, checkEventsEndpoint, checkEventsDelivery, checkWarehouse, checkMetricNames, checkBuffer]
 
 const ORDER: Record<Status, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 }
 export function diagnose(s: Snapshot): Finding[] {

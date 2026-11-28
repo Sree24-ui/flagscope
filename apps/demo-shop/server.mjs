@@ -1,0 +1,71 @@
+// Lab server for the demo shop. DEV ONLY: it holds the Flagsmith admin token (from infra/.secrets/lab.json)
+// and applies the same fixes a developer would make, so Flagscope's "Apply fix" buttons do real work.
+import { createServer } from 'node:http'
+import { existsSync, readFileSync } from 'node:fs'
+import { extname, join, normalize } from 'node:path'
+
+const PORT = Number(process.env.PORT ?? 5173)
+const FLAGSMITH = process.env.FLAGSMITH_URL ?? 'http://127.0.0.1:8000'
+const lab = JSON.parse(readFileSync(new URL('../../infra/.secrets/lab.json', import.meta.url), 'utf8'))
+const PUBLIC = new URL('./public/', import.meta.url).pathname
+const JOURNEY_FILE = new URL('./journeys/report.json', import.meta.url)
+
+const BROKEN = () => ({ enableEvents: true, eventsApiUrl: `${FLAGSMITH}/`, useExperimentFlag: false, metricName: 'purchase_complete' })
+let cfg = BROKEN()
+// Pick demo identities by real bucketing: one served the variant, one served control.
+const pick = async (wantControl) => {
+  for (let i = 1; i < 200; i++) {
+    const id = `shopper_${wantControl ? 'a' : 'b'}${String(i).padStart(3, '0')}`
+    const r = await fetch(`${FLAGSMITH}/api/v1/identities/?identifier=${id}`, { headers: { 'X-Environment-Key': lab.envKey } })
+    const f = (await r.json()).flags.find((x) => x.feature.name === 'checkout_flow')
+    if ((f.feature_state_value === 'standard') === wantControl) return id
+  }
+}
+const identities = { variant: await pick(false), control: await pick(true) }
+
+const admin = async (method, path, body) => {
+  const r = await fetch(`${FLAGSMITH}/api/v1${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Token ${lab.token}` }, body: body ? JSON.stringify(body) : undefined })
+  const t = await r.text(); return { status: r.status, json: t ? JSON.parse(t) : null }
+}
+const setVariantKey = async (key) => {
+  const feat = (await admin('GET', `/projects/${lab.projectId}/features/${lab.featureId}/`)).json
+  const o = feat.multivariate_options[0]
+  return admin('PUT', `/projects/${lab.projectId}/features/${lab.featureId}/mv-options/${o.id}/`, { feature: lab.featureId, type: 'unicode', string_value: o.string_value, key, default_percentage_allocation: o.default_percentage_allocation })
+}
+const metricEvents = async () => { const m = (await admin('GET', `/environments/${lab.envKey}/experiment-metrics/`)).json; return (m.results ?? m).map((x) => x.definition.event) }
+
+await setVariantKey(null) // lab starts broken: variant name unset
+const FIXES = {
+  'events-enabled': async () => { cfg.enableEvents = true },
+  'events-endpoint': async () => { cfg.eventsApiUrl = `${FLAGSMITH}/api/` },
+  'events-delivery': async () => { cfg.eventsApiUrl = `${FLAGSMITH}/api/` },
+  exposure: async () => { cfg.useExperimentFlag = true },
+  'variant-name': async () => { const r = await setVariantKey('one_click'); if (r.status !== 200) throw new Error(`Flagsmith answered ${r.status}`) },
+  'metric-names': async () => { cfg.metricName = 'purchase_completed' },
+}
+
+const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)) }
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.map': 'application/json', '.css': 'text/css', '.png': 'image/png' }
+
+createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`)
+  try {
+    if (url.pathname === '/lab/config') return send(res, 200, { ...cfg, identities, envKey: lab.envKey, apiUrl: `${FLAGSMITH}/api/v1/`, flagsmithUrl: FLAGSMITH, metricEvents: await metricEvents() })
+    if (url.pathname === '/lab/server-evidence') {
+      const wh = (await admin('GET', `/environments/${lab.envKey}/warehouse-connections/`)).json
+      const events = wh[0] ? (await admin('GET', `/environments/${lab.envKey}/warehouse-connections/${wh[0].id}/events/`)).json.events : []
+      return send(res, 200, { warehouseConnected: wh[0]?.status === 'connected', storedEventNames: events, metricEvents: await metricEvents() })
+    }
+    if (url.pathname.startsWith('/lab/fix/') && req.method === 'POST') {
+      const id = decodeURIComponent(url.pathname.slice(9)); if (!FIXES[id]) return send(res, 404, { error: 'unknown fix' })
+      await FIXES[id](); return send(res, 200, { ok: true, applied: id })
+    }
+    if (url.pathname === '/lab/reset' && req.method === 'POST') { cfg = BROKEN(); await setVariantKey(null); return send(res, 200, { ok: true }) }
+    if (url.pathname === '/lab/journeys') return existsSync(JOURNEY_FILE) ? send(res, 200, readFileSync(JOURNEY_FILE, 'utf8')) : send(res, 404, { error: 'no report yet' })
+    if (url.pathname === '/favicon.ico') return send(res, 204, '')
+    const rel = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^(\.\.[/\\])+/, '')
+    const file = join(PUBLIC, rel)
+    if (!file.startsWith(PUBLIC) || !existsSync(file)) return send(res, 404, 'not found', 'text/plain')
+    send(res, 200, readFileSync(file), MIME[extname(file)] ?? 'application/octet-stream')
+  } catch (e) { send(res, 500, { error: String(e.message ?? e) }) }
+}).listen(PORT, '127.0.0.1', () => console.log(`demo-shop on http://127.0.0.1:${PORT}  (Flagsmith: ${FLAGSMITH})`))
