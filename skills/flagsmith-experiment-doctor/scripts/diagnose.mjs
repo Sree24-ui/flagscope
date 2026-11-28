@@ -3,7 +3,7 @@
 // Usage: node diagnose.mjs --env <sdk-env-key> [--project <id|name>] [--api-url <url>] [--repo .] [--out .flagsmith-doctor/plan.json]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
-import { api, cli, ctx, lev, lineOf, objectLiteral, PROD_RE, sha, walk } from './lib.mjs'
+import { api, cli, ctx, lev, lineOf, objectLiteral, PROD_RE, SAFE_VALUE, sha, walk } from './lib.mjs'
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > -1 ? process.argv[i + 1] : d }
 export function diagnose({ env, project, apiUrl, repo = '.' }) {
@@ -43,12 +43,14 @@ export function diagnose({ env, project, apiUrl, repo = '.' }) {
   for (const e of exps.out) {
     const vs = cli(c, ['feature', 'variant', 'list', e.flag, '--jq', '[.[]|{id,value,weight,key}]'])
     for (const o of (vs.ok && Array.isArray(vs.out) ? vs.out : []).filter((x) => !x.key && typeof x.value === 'string')) {
+      if (!SAFE_VALUE.test(o.value) || !Number.isInteger(o.id) || !Number.isFinite(o.weight)) { add({ id: `variant-key:${e.flag}:${o.id}`, sev: 'fail', msg: `Variant of ${e.flag} has no name (key), and its value is not a plain word, so no automatic fix is offered.`, fix: 'manual: set the variant key in the Flagsmith UI' }); continue }
       const key = o.value.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')
       const id = `variant-key:${e.flag}:${o.id}`
       add({ id, sev: 'fail', msg: `Variant "${o.value}" of ${e.flag} has no name (key). Its exposures are stored with an empty value.`, fix: 'cli' })
       // `feature variant update --key` sends PATCH, which returns HTTP 500 on Flagsmith 2.295.x (upstream bug). The same
       // official CLI's `api` command can PUT the full option instead; weight is sent unchanged so the split is not touched.
-      const argv = ['api', `api/v1/projects/${c.project}/features/${e.fid}/mv-options/${o.id}/`, '-X', 'PUT', '-F', `feature=${e.fid}`, '-F', 'type=unicode', '-F', `string_value=${o.value}`, '-F', `key=${key}`, '-F', `default_percentage_allocation=${o.weight}`]
+      const argv = ['api', `api/v1/projects/${c.project}/features/${e.fid}/mv-options/${o.id}/`, '-X', 'PUT', '-F', `feature=${e.fid}`, '-f', 'type=unicode', '-f', `string_value=${o.value}`, '-f', `key=${key}`, '-F', `default_percentage_allocation=${o.weight}`]
+      // -f sends a raw string: a server-supplied value such as "@/etc/passwd" can never be read as a file (-F would).
       fixes.push({ id, kind: 'cli', risk: 'low (names the variant; served value and traffic weight unchanged)', argv, preview: `flagsmith ${argv.join(' ')}`, project: c.project, env: c.env })
     }
   }

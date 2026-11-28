@@ -7,14 +7,20 @@ import { join, resolve } from 'node:path'
 
 export const PROD_RE = /(^|[^a-z])(prod|production|live)([^a-z]|$)/i
 
+/** The CLI is resolved from FLAGSMITH_BIN or PATH only. We never search the working directory (or its parents) for
+ *  executables: a cloned repo must not be able to plant a binary that receives your credentials. */
 export function resolveBin() {
-  if (process.env.FLAGSMITH_BIN) return process.env.FLAGSMITH_BIN
-  for (const dir of [process.cwd(), resolve(process.cwd(), '..'), resolve(process.cwd(), '../..'), resolve(process.cwd(), '../../..')]) {
-    const p = join(dir, 'node_modules/.bin/flagsmith')
-    if (existsSync(p)) return p
-  }
-  return 'flagsmith' // on PATH
+  return process.env.FLAGSMITH_BIN || 'flagsmith'
 }
+
+/** Environment handed to the CLI: only what it needs (PATH/HOME/locale + FLAGSMITH_*), nothing else from the shell. */
+export function cliEnv() {
+  const keep = /^(PATH|HOME|USER|LANG|LC_\w+|TMPDIR|TERM|XDG_\w+|SSL_CERT_\w+|HTTPS?_PROXY|NO_PROXY|FLAGSMITH_\w+)$/i
+  return { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.test(k))), FLAGSMITH_NO_INPUT: '1' }
+}
+
+/** Server-supplied strings that go into CLI arguments must be boring. */
+export const SAFE_VALUE = /^[A-Za-z0-9][A-Za-z0-9_. -]{0,99}$/
 
 /** Redact anything that looks like a credential from text we might print. */
 export const redact = (s) => String(s).replace(/(Token|Api-Key|Bearer)\s+[A-Za-z0-9._-]{8,}/gi, '$1 [redacted]').replace(/\b(FLAGSMITH_API_KEY\w*=)\S+/g, '$1[redacted]')
@@ -36,7 +42,7 @@ export function cli(c, args, { json = true } = {}) {
   if (c.env) base.push('-e', c.env)
   const argv = [...base, ...args, ...(json && !args.includes('--jq') ? ['--json'] : [])]
   // The CLI can print "Error: ..." on stderr and still exit 0, so judge failure by both.
-  const r = spawnSync(c.bin, argv, { env: { ...process.env, FLAGSMITH_NO_INPUT: '1' }, encoding: 'utf8', timeout: 30_000 })
+  const r = spawnSync(c.bin, argv, { env: cliEnv(), encoding: 'utf8', timeout: 30_000 })
   const err = (r.stderr ?? '').trim()
   if (r.error || r.status !== 0 || /^Error:/m.test(err)) return { ok: false, error: redact(err || String(r.error ?? `exit ${r.status}`)).split('\n').slice(0, 3).join(' ') }
   const text = (r.stdout ?? '').trim()

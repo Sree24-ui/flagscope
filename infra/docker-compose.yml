@@ -21,6 +21,7 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:${PG_PASSWORD:-flagscope-local-only}@postgres:5432/flagsmith
       EXPERIMENTATION_ENABLED: "true"
+      MAX_PROJECTS_IN_FREE_PLAN: "5" # lab only: lets the token benchmark use a second project
       DJANGO_ALLOWED_HOSTS: "*"
       ALLOW_ADMIN_INITIATION_VIA_CLI: "true"
       FLAGSMITH_DOMAIN: localhost:8000
