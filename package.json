@@ -15,7 +15,8 @@
     "demo": "npm run build && npm run build -w demo-shop && node apps/demo-shop/server.mjs",
     "journeys": "node apps/demo-shop/journeys/run.mjs",
     "test:skill": "node --test skills/flagsmith-experiment-doctor/tests/",
-    "report": "npm run report -w flagscope"
+    "report": "npm run report -w flagscope",
+    "media": "node apps/demo-shop/media/capture.mjs"
   },
   "devDependencies": {
     "@flagsmith/cli": "2.0.0"
