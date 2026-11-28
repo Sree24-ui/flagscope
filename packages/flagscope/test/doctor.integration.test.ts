@@ -4,6 +4,7 @@ import { diagnose } from '../src'
 import { admin, bootApp, identityInVariant, labReachable, loadLab } from './lab'
 
 const up = await labReachable()
+if (!up && process.env.REQUIRE_LAB) throw new Error('REQUIRE_LAB is set but the lab is not reachable: run npm run lab:up') // never skip silently when the lab is required
 const d = up ? describe : describe.skip
 const get = (fs: any, id: string) => diagnose(fs.snapshot()).find((f) => f.id === id)!
 

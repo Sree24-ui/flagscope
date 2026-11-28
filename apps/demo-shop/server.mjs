@@ -1,7 +1,7 @@
 // Lab server for the demo shop. DEV ONLY: it holds the Flagsmith admin token (from infra/.secrets/lab.json)
 // and applies the same fixes a developer would make, so Flagscope's "Apply fix" buttons do real work.
 import { createServer } from 'node:http'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -40,7 +40,7 @@ const setVariantKey = async (key) => {
 }
 const metricEvents = async () => { const m = (await admin('GET', `/environments/${lab.envKey}/experiment-metrics/`)).json; return (m.results ?? m).map((x) => x.definition.event) }
 
-await setVariantKey(null) // lab starts broken: variant name unset
+{ const r = await setVariantKey(null); if (r.status !== 200) { console.error(`Could not reset the lab variant name (Flagsmith answered ${r.status}).`); process.exit(1) } console.log('lab reset to its broken starting state (variant name unset)') } // the lab starts broken on purpose
 const FIXES = {
   'events-enabled': async () => { cfg.enableEvents = true },
   'events-endpoint': async () => { cfg.eventsApiUrl = `${FLAGSMITH}/api/` },
@@ -50,7 +50,7 @@ const FIXES = {
   'metric-names': async () => { cfg.metricName = 'purchase_completed' },
 }
 
-const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)) }
+const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000; frame-ancestors 'none'" }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)) }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.map': 'application/json', '.css': 'text/css', '.png': 'image/png' }
 
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`])
@@ -58,7 +58,8 @@ createServer(async (req, res) => {
   // This server can change Flagsmith settings with the admin token, so it only answers its own origin:
   // reject unknown Host headers (DNS rebinding) and require a same-origin, custom-header POST (CSRF).
   if (!ALLOWED_HOSTS.has(req.headers.host ?? '')) return send(res, 403, { error: 'bad host' })
-  const url = new URL(req.url, `http://${req.headers.host}`)
+  if (!/^\/(?!\/)/.test(req.url ?? '')) return send(res, 400, { error: 'bad request target' })
+  let url; try { url = new URL(req.url, `http://${req.headers.host}`) } catch { return send(res, 400, { error: 'bad url' }) }
   if (req.method === 'POST') {
     const origin = req.headers.origin
     if ((origin && origin !== `http://${req.headers.host}`) || req.headers['x-lab'] !== '1') return send(res, 403, { error: 'forbidden' })
@@ -72,16 +73,16 @@ createServer(async (req, res) => {
       return send(res, 200, { warehouseConnected: wh[0]?.status === 'connected', lastEventAt: wh[0]?.last_event_received_at ? Date.parse(wh[0].last_event_received_at) : undefined, storedEventNames: events, metricEvents: await metricEvents() })
     }
     if (url.pathname.startsWith('/lab/fix/') && req.method === 'POST') {
-      const id = decodeURIComponent(url.pathname.slice(9)); if (!FIXES[id]) return send(res, 404, { error: 'unknown fix' })
+      const id = decodeURIComponent(url.pathname.slice(9)); if (!Object.hasOwn(FIXES, id)) return send(res, 404, { error: 'unknown fix' })
       await FIXES[id](); return send(res, 200, { ok: true, applied: id })
     }
-    if (url.pathname === '/lab/reset' && req.method === 'POST') { cfg = BROKEN(); await setVariantKey(null); return send(res, 200, { ok: true }) }
+    if (url.pathname === '/lab/reset' && req.method === 'POST') { cfg = BROKEN(); const r = await setVariantKey(null); return r.status === 200 ? send(res, 200, { ok: true }) : send(res, 502, { error: `Flagsmith answered ${r.status}` }) }
     if (url.pathname === '/lab/journeys') return existsSync(JOURNEY_FILE) ? send(res, 200, readFileSync(JOURNEY_FILE, 'utf8')) : send(res, 404, { error: 'no report yet' })
     if (url.pathname === '/favicon.ico') return send(res, 204, '')
-    if (url.pathname.startsWith('/journeys/shots/')) { const f = fileURLToPath(new URL('.' + url.pathname, import.meta.url)); return existsSync(f) ? send(res, 200, readFileSync(f), MIME[extname(f)] ?? 'application/octet-stream') : send(res, 404, 'nf', 'text/plain') }
+    if (url.pathname.startsWith('/journeys/shots/')) { const f = fileURLToPath(new URL('.' + url.pathname, import.meta.url)); return existsSync(f) && statSync(f).isFile() ? send(res, 200, readFileSync(f), MIME[extname(f)] ?? 'application/octet-stream') : send(res, 404, 'nf', 'text/plain') }
     const rel = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^(\.\.[/\\])+/, '')
     const file = join(PUBLIC, rel)
-    if (!file.startsWith(PUBLIC) || !existsSync(file)) return send(res, 404, 'not found', 'text/plain')
+    if (!file.startsWith(PUBLIC) || !existsSync(file) || !statSync(file).isFile()) return send(res, 404, 'not found', 'text/plain')
     send(res, 200, readFileSync(file), MIME[extname(file)] ?? 'application/octet-stream')
-  } catch (e) { send(res, 500, { error: String(e.message ?? e) }) }
+  } catch (e) { console.error('request failed:', e?.message ?? e); send(res, 500, { error: 'internal error' }) }
 }).listen(PORT, '127.0.0.1', () => console.log(`demo-shop on http://127.0.0.1:${PORT}  (Flagsmith: ${FLAGSMITH})`))

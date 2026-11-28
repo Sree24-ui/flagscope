@@ -48,9 +48,9 @@ describe('Doctor checks on synthetic snapshots', () => {
     const s = base({ http: [ev('http://x/v1/events', 405, [{ event: 'a', feature_name: null, identifier: 'u', value: null }])], server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [] } })
     expect(status(s, 'warehouse')).toBe('unknown')
   })
-  it('warehouse warns when the newest stored event predates the accepted request', () => {
+  it('warehouse is "not provable yet" (unknown, not a warning) when the newest stored event predates the accepted request', () => {
     const s = base({ http: [{ ...ev('http://x/api/v1/events', 200, [{ event: 'a', feature_name: null, identifier: 'u', value: null }]), at: 1_000_000 }], server: { warehouseConnected: true, storedEventNames: ['a'], metricEvents: [], lastEventAt: 100 } })
-    expect(status(s, 'warehouse')).toBe('warn')
+    expect(status(s, 'warehouse')).toBe('unknown')
   })
   it('warehouse is unknown from the browser; passes only with accepted events, names AND recency', () => {
     expect(status(base(), 'warehouse')).toBe('unknown')

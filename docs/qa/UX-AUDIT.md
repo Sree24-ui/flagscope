@@ -1,0 +1,13 @@
+# UX / design audit
+
+Two passes, on the overlay (`packages/flagscope/src/ui`), separated as the project's design-routing rules require.
+
+**Pass 1: unslop** (direction: an instrument panel at night; one accent; the pipeline trace as the single bright element; mono evidence lines as the signature). Removed: serif italic wordmark and coloured italic emphasis (three font families down to Geist + Geist Mono), a status pill repeated on every row beside the status icon, a violet accent used for three roles, the repeated explanatory paragraph, a tally row duplicating the pipeline and the tab count, a solid green line drawn through stages with no evidence, and a false "Observed in this page only" footer. Added: honest verdicts (green and a check mark only when no check is failing, warning or unobservable), a trace whose confirmed segment stops at the first non-passing stage with a break mark at a failure, an inline error state for failed Recheck/fixes, and a visible "Simulate fix (lab)" label.
+
+**Pass 2: Impeccable `audit`** (independent, code-level; no redesign). Mechanical detector: 1 finding (a width transition on the panel), fixed by deleting it; re-run: `[]`. Contrast computed from the oklch tokens (WCAG): every text role is at least 5.46:1 on every surface it sits on (body text 15.6:1, muted 6.8:1 on the panel, 5.5:1 on hover). Scores using the skill's rubric (my application of it, not an external certification): Accessibility 3/4 (axe-core clean on all tabs, keyboard and ARIA wiring verified; forced-colors and 200% text zoom not tested), Performance 3/4 (see PERF.md), Responsive 3/4 (six viewports checked; coarse-pointer 44 px targets by CSS, not exercised on a physical device), Theming 3/4 (token system, dark only; no light theme and `prefers-color-scheme` is ignored), Implementation integrity 4/4. Total 16/20 ("Good").
+
+**Defects found by reviewing the 15 real screenshots and the video frames, all fixed:** Flags table values wrapped mid-word (`checkout_flo/w`); Journeys durations wrapped ("2593 / ms", now `2.6 s`); failure screenshot oversized and cropped (now a capped, contained thumbnail); tab strip clipped the last tab at 375 px; trace right-edge label touching the border; false "Stored" recency warning right after Recheck (now "not provable yet"); video letterbox band after a viewport resize (segment removed).
+
+Known remaining: dark theme only; the Journeys failure screenshot is small by design; `h2` section headings inside the panel have no `h1` above them (shadow DOM, minor); no light theme.
+
+Screens: [docs/qa/screens/](screens/) (15 captures, 1440 to 375 px).

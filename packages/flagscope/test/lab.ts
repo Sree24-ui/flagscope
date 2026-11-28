@@ -9,7 +9,9 @@ export const loadLab = () => (existsSync(LAB_FILE) ? JSON.parse(readFileSync(LAB
 export const BASE = process.env.FLAGSMITH_URL ?? 'http://127.0.0.1:8000'
 
 export async function labReachable() {
-  try { return (await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(1500) })).ok && !!loadLab() } catch { return false }
+  // generous timeout + retries: a busy machine must not turn into a silent skip
+  for (let i = 0; i < 3; i++) { try { if ((await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(6000) })).ok) return !!loadLab() } catch { /* retry */ } }
+  return false
 }
 
 export const admin = (lab: any) => async (method: string, path: string, body?: unknown) => {

@@ -7,6 +7,7 @@ import { createFlagsmithInstance } from '@flagsmith/flagsmith'
 import { instrument } from '../src'
 
 const up = await labReachable()
+if (!up && process.env.REQUIRE_LAB) throw new Error('REQUIRE_LAB is set but the lab is not reachable: run npm run lab:up') // never skip silently when the lab is required
 const d = up ? describe : describe.skip
 type Rule = { match: RegExp; status?: number; body?: string; delayMs?: number; drop?: boolean }
 let rules: Rule[] = []

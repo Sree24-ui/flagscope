@@ -18,7 +18,10 @@ async function pass(label: string, o: { eventsApiUrl: string; useExp: boolean; m
   app.flagsmith.trackEvent(o.metricName, { value: 120 })
   await app.flagsmith.flushEvents(); await new Promise((r) => setTimeout(r, 300))
   const snap = app.fs.snapshot()
-  const wh = (await api('GET', `/environments/${lab.envKey}/warehouse-connections/`)).json[0]
+  // Flagsmith's last-event statistic can lag by up to a minute after bursts: wait (bounded) for it to cover this run
+  const started = Date.now() - 5_000
+  let wh = (await api('GET', `/environments/${lab.envKey}/warehouse-connections/`)).json[0]
+  for (let i = 0; i < 40 && wh.last_event_received_at && Date.parse(wh.last_event_received_at) < started && o.useExp; i++) { await new Promise((r) => setTimeout(r, 2500)); wh = (await api('GET', `/environments/${lab.envKey}/warehouse-connections/`)).json[0] }
   const stored = (await api('GET', `/environments/${lab.envKey}/warehouse-connections/${wh.id}/events/`)).json.events
   const findings = diagnose({ ...snap, server: { warehouseConnected: wh.status === 'connected', storedEventNames: stored, metricEvents, lastEventAt: wh.last_event_received_at ? Date.parse(wh.last_event_received_at) : undefined } })
   await app.stop()

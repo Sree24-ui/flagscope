@@ -34,6 +34,7 @@ const STL: Record<Status, string> = { fail: 'Failing', warn: 'Warning', pass: 'N
 const MARK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M14 8l4 4M18 8l-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".0"/><circle cx="13" cy="12" r="2.2" fill="currentColor"/><path d="M17 12h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 4"/></svg>`
 const PIPE: [string, string][] = [['Init', 'events-enabled'], ['Identity', 'identity'], ['Exposure', 'exposure'], ['Variant', 'variant-name'], ['Endpoint', 'events-endpoint'], ['Delivery', 'events-delivery'], ['Stored', 'warehouse'], ['Metric', 'metric-names']]
 const COLOR: Record<Status, string> = { fail: 'var(--fail)', warn: 'var(--warn)', pass: 'var(--ok)', unknown: 'var(--mute)' }
+const dur = (ms: unknown) => { const n = Number(ms) || 0; return n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms` }
 const ago = (now: number, at: number) => { const s = Math.max(0, Math.round((now - at) / 1000)); return s < 90 ? `${s}s ago` : `${Math.round(s / 60)}m ago` }
 
 export function mountOverlay(inst: Instrument, opts: OverlayOptions = {}) {
@@ -62,7 +63,7 @@ export function mountOverlay(inst: Instrument, opts: OverlayOptions = {}) {
   // ---- views ----
   function pipelineSVG(fs: Finding[], fresh: boolean) {
     const st = (id: string): Status => fs.find((f) => f.id === id)?.status ?? 'unknown'
-    const W = 400, y = 28, x = (i: number) => 16 + (i * (W - 32)) / (PIPE.length - 1)
+    const W = 400, y = 28, x = (i: number) => 28 + (i * (W - 56)) / (PIPE.length - 1)
     const firstBad = PIPE.findIndex(([, id]) => st(id) !== 'pass')
     const endOk = firstBad === -1 ? PIPE.length - 1 : Math.max(0, firstBad - 1)
     const okLen = Math.round(x(endOk) - x(0))
@@ -99,7 +100,7 @@ export function mountOverlay(inst: Instrument, opts: OverlayOptions = {}) {
 
   function viewFlags(s: Snapshot): string {
     if (!s.flags.length) return '<p class="sub">No flags loaded yet. If your app has not called <code>init</code> for this identity, there is nothing to show.</p>'
-    const rows = s.flags.map((f) => `<tr><td><b>${esc(f.name)}</b></td><td><span class="tag ${f.enabled ? 'on' : ''}">${f.enabled ? 'on' : 'off'}</span></td><td class="mono">${esc(JSON.stringify(f.value) ?? '—')}</td><td class="mono">${esc(f.variant ?? '—')}</td><td>${f.experiment ? `<span class="tag ${f.experiment.inExperiment ? 'exp' : ''}">${f.experiment.inExperiment ? 'enrolled' : 'not enrolled'}</span>` : ''}</td></tr>`).join('')
+    const rows = s.flags.map((f) => `<tr><td><b>${esc(f.name)}</b></td><td><span class="tag ${f.enabled ? 'on' : ''}">${f.enabled ? 'on' : 'off'}</span></td><td class="mono" title="${esc(JSON.stringify(f.value) ?? '')}">${esc(JSON.stringify(f.value) ?? '—')}</td><td class="mono">${esc(f.variant ?? '—')}</td><td>${f.experiment ? `<span class="tag ${f.experiment.inExperiment ? 'exp' : ''}">${f.experiment.inExperiment ? 'enrolled' : 'not enrolled'}</span>` : ''}</td></tr>`).join('')
     return `<div class="scroll" tabindex="0" role="region" aria-label="Flags table"><table class="tbl"><thead><tr><th>Flag</th><th>State</th><th>Value</th><th>Variant</th><th>Experiment</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note" style="margin-top:12px">Identity <span class="mono">${esc(s.identity ?? 'none')}</span>. Values are what the SDK returned. Flagscope never changes flags.</p>`
   }
   function viewExperiments(s: Snapshot, fs: Finding[]): string {
@@ -122,11 +123,11 @@ export function mountOverlay(inst: Instrument, opts: OverlayOptions = {}) {
     const t = Date.parse(report.generatedAt), mins = Number.isFinite(t) ? Math.round((Date.now() - t) / 60000) : NaN
     const stale = !Number.isFinite(mins) || mins > 30
     const personas = [...new Set(cells.map((c) => String(c.persona)))], cols = [...new Set(cells.map((c) => `${c.variant}|${c.assignment}`))]
-    const cell = (p: string, col: string) => { const [v, a] = col.split('|'); const c = cells.find((x) => String(x.persona) === p && `${x.variant}|${x.assignment}` === col); if (!c) return '<td><span class="note">—</span></td>'; const good = c.status === 'pass'; return `<td><div class="cellb">${ST[good ? 'pass' : 'fail']}<span>${good ? 'Pass' : 'Fail'}<small>${esc(a === 'forced' ? 'forced locally' : 'natural')} · ${esc(Number(c.ms) || 0)} ms</small></span></div></td>` }
+    const cell = (p: string, col: string) => { const [v, a] = col.split('|'); const c = cells.find((x) => String(x.persona) === p && `${x.variant}|${x.assignment}` === col); if (!c) return '<td><span class="note">—</span></td>'; const good = c.status === 'pass'; return `<td><div class="cellb">${ST[good ? 'pass' : 'fail']}<span>${good ? 'Pass' : 'Fail'}<small>${esc(a === 'forced' ? 'forced locally' : 'natural')} · ${esc(dur(c.ms))}</small></span></div></td>` }
     const fails = cells.filter((c) => c.status === 'fail')
     return `<p class="sub">Scripted browser personas (Playwright). Pre-launch QA of a flow, never evidence about real users or conversion. ${report.eventsSent ? 'Events WERE sent to the lab.' : 'No events were sent to Flagsmith.'} <span class="${stale ? 'stale' : ''}">${Number.isFinite(mins) ? `Generated ${mins < 2 ? 'just now' : `${mins} min ago`}${stale ? ': may be stale' : ''}.` : 'Generation time unknown.'}</span></p>
     <div class="scroll" tabindex="0" role="region" aria-label="Journey results"><table class="matrix"><thead><tr><th>Persona</th>${cols.map((c) => `<th>${esc(c.split('|')[0])}${c.endsWith('forced') ? ' (forced)' : ''}</th>`).join('')}</tr></thead><tbody>${personas.map((p) => `<tr><td>${esc(p)}</td>${cols.map((c) => cell(p, c)).join('')}</tr>`).join('')}</tbody></table></div>
-    ${fails.map((c) => `<h2>${esc(c.persona)} on ${esc(c.variant)}${c.assignment === 'forced' ? ' (forced locally)' : ''} failed</h2><div class="code">${esc(c.reason ?? '')}</div>${Array.isArray(c.steps) ? `<ol class="steps">${c.steps.map((s, i) => `<li><span class="x ${s.ok ? '' : 'bad'}">${i + 1}</span><span ${s.ok ? '' : 'class="bad"'}>${esc(s.name)}</span><span class="x">${esc(Number(s.ms) || 0)} ms</span></li>`).join('')}</ol>` : ''}${typeof c.screenshot === 'string' && /^\/(?!\/)[\w./-]+$/.test(c.screenshot) ? `<img class="shot" alt="Failure screenshot: ${esc(c.persona)} on ${esc(c.variant)}" src="${esc(c.screenshot)}">` : ''}${c.reproduce ? `<div class="code" style="margin-top:8px">${esc(c.reproduce)}</div>` : ''}`).join('')}`
+    ${fails.map((c) => `<h2>${esc(c.persona)} on ${esc(c.variant)}${c.assignment === 'forced' ? ' (forced locally)' : ''} failed</h2><div class="code">${esc(c.reason ?? '')}</div>${Array.isArray(c.steps) ? `<ol class="steps">${c.steps.map((s, i) => `<li><span class="x ${s.ok ? '' : 'bad'}">${i + 1}</span><span ${s.ok ? '' : 'class="bad"'}>${esc(s.name)}</span><span class="x">${esc(dur(s.ms))}</span></li>`).join('')}</ol>` : ''}${typeof c.screenshot === 'string' && /^\/(?!\/)[\w./-]+$/.test(c.screenshot) ? `<img class="shot" alt="Failure screenshot: ${esc(c.persona)} on ${esc(c.variant)}" src="${esc(c.screenshot)}">` : ''}${c.reproduce ? `<div class="code" style="margin-top:8px">${esc(c.reproduce)}</div>` : ''}`).join('')}`
   }
 
   // ---- render (coalesced; preserves focus and scroll) ----
@@ -182,6 +183,7 @@ export function mountOverlay(inst: Instrument, opts: OverlayOptions = {}) {
         inst.reset()
         await withTimeout(Promise.resolve(opts.rerun?.()), 20_000, 'Recheck')
         await refreshExtras()
+        for (let i = 0; i < 4 && opts.serverEvidence && diagnose(snap()).find((f) => f.id === 'warehouse')?.what.includes('caught up'); i++) { await new Promise((r) => setTimeout(r, 2500)); await refreshExtras() } // the server's last-event statistic lags a few seconds
       } catch (err) { errors.set(act === 'fix' ? id! : '__recheck', `${act === 'fix' ? 'The fix' : 'Recheck'} failed: ${(err as Error)?.message ?? err}`) }
       finally { busy = null }
     }

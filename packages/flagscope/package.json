@@ -27,7 +27,7 @@
     "test": "vitest run",
     "report": "esbuild test/report.ts --bundle --platform=node --format=esm --outfile=dist/report.mjs --log-level=error --external:@flagsmith/flagsmith && node dist/report.mjs",
     "test:unit": "vitest run test/doctor.unit.test.ts test/doctor.audit.test.ts test/doctor.fuzz.test.ts test/instrument.test.ts",
-    "test:integration": "node test/require-lab.mjs && vitest run test/doctor.integration.test.ts test/fault.integration.test.ts"
+    "test:integration": "node test/require-lab.mjs && REQUIRE_LAB=1 vitest run test/doctor.integration.test.ts test/fault.integration.test.ts"
   },
   "peerDependencies": {
     "@flagsmith/flagsmith": ">=12.6.0 <13"

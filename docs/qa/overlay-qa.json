@@ -219,12 +219,12 @@
     "area": "perf",
     "name": "150 open/close cycles: one host, DOM does not grow",
     "ok": true,
-    "detail": "{\"m0\":{\"heap\":2587546,\"nodes\":33},\"m1\":{\"heap\":4677457,\"nodes\":33,\"hosts\":1}}"
+    "detail": "{\"m0\":{\"heap\":3087711,\"nodes\":33},\"m1\":{\"heap\":3974065,\"nodes\":33,\"hosts\":1}}"
   },
   {
     "area": "perf",
     "name": "150 open/close cycles: JS heap growth < 5 MB",
     "ok": true,
-    "detail": "2.09 MB"
+    "detail": "0.89 MB"
   }
 ]

@@ -1,5 +1,5 @@
 import flagsmith from '@flagsmith/flagsmith'
-import { mountFlagscope } from 'flagscope'
+import { diagnose, mountFlagscope } from 'flagscope'
 
 interface Cfg { plantedDefects: boolean; enableEvents: boolean; eventsApiUrl: string; useExperimentFlag: boolean; metricName: string; envKey: string; apiUrl: string; metricEvents: string[] }
 const params = new URLSearchParams(location.search)
@@ -31,6 +31,8 @@ const scope = mountFlagscope(flagsmith as any, {
 ;(window as any).__flagscope = scope
 ;(window as any).__mountFlagscope = mountFlagscope // lab/QA only
 ;(window as any).__flagsmith = flagsmith // lab/QA only
+;(window as any).__diagnose = diagnose // lab/QA only
+performance.mark('flagscope-mounted')
 
 async function boot() {
   cfg = await getCfg()
@@ -60,6 +62,7 @@ function render() {
   document.getElementById('pay')!.addEventListener('click', async () => {
     if (purchased) return
     purchased = true
+    app.dataset.orders = String(Number(app.dataset.orders ?? 0) + 1) // real side effect counter (journeys assert on it)
     if (cfg.enableEvents) { flagsmith.trackEvent(cfg.metricName, { value: 120 } as any); await flagsmith.flushEvents() }
     document.getElementById('result')!.innerHTML = '<div class="done" data-testid="done">Order placed. Thank you.</div>'
   })

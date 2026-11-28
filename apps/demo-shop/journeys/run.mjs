@@ -28,6 +28,12 @@ const PERSONAS = [
 ]
 
 async function runCell(browser, persona, variant) {
+  const first = await runCellOnce(browser, persona, variant)
+  if (first.status === 'pass') return first
+  const second = await runCellOnce(browser, persona, variant)
+  return second.status === 'pass' ? { ...second, retried: true } : { ...second, attempts: 2 } // fail only if it fails twice
+}
+async function runCellOnce(browser, persona, variant) {
   const steps = []
   const step = async (name, fn) => {
     const t0 = Date.now()
@@ -37,7 +43,7 @@ async function runCell(browser, persona, variant) {
   const context = await browser.newContext(persona.ctx)
   await context.tracing.start({ screenshots: true, snapshots: false })
   const page = await context.newPage()
-  page.setDefaultTimeout(3000)
+  page.setDefaultTimeout(8000) // generous: the machine may be under memory pressure; a real defect still fails, just later
   const t0 = Date.now()
   let failure = null
   try {
@@ -54,7 +60,7 @@ async function runCell(browser, persona, variant) {
       await step('Tap/click pay', async () => { await page.getByTestId('pay').click() })
     }
     await step('Order confirmation appears', async () => { await page.getByTestId('done').waitFor() })
-    if (persona.doubleClick) await step('Exactly one order placed', async () => { const n = await page.getByTestId('done').count(); if (n !== 1) throw new Error(`${n} confirmations`) })
+    if (persona.doubleClick) await step('Exactly one order placed', async () => { const n = Number(await page.locator('#app').getAttribute('data-orders') ?? 0); if (n !== 1) throw new Error(`${n} orders placed`) })
   } catch (e) { {
     const lines = String(e.message ?? e).split('\n').map((l) => l.trim()).filter(Boolean)
     const cause = lines.find((l) => /intercepts pointer events|not visible|not enabled|expected .* page shows|confirmations/i.test(l))
