@@ -2,7 +2,7 @@
 
 An [Agent Skill](https://agentskills.io) that takes a coding agent through a whole Flagsmith job: **find why an experiment silently records nothing, propose a repair plan, apply it only after explicit human approval, and verify**. All Flagsmith access goes through the official Flagsmith CLI (`flagsmith`, v2).
 
-- Entry point: [`SKILL.md`](SKILL.md) (71 lines, passes `node scripts/validate-skill.mjs`)
+- Entry point: [`SKILL.md`](SKILL.md) (passes `node scripts/validate-skill.mjs`)
 - Scripts (no dependencies, Node 20+): `diagnose.mjs` (read-only) -> `apply.mjs` (the only mutating script, approval-gated) -> `verify.mjs` (read-only)
 - References loaded on demand: [`checks.md`](references/checks.md), [`cli-notes.md`](references/cli-notes.md), [`safety.md`](references/safety.md)
 
@@ -22,25 +22,24 @@ Every Flagsmith read uses `--jq` so only needed fields enter the context: `api .
 
 Finding made while building it: `flagsmith feature variant update --key` sends `PATCH`, which returns HTTP 500 on Flagsmith 2.295.2 (upstream bug). The skill uses the same CLI's `api` command with `PUT` instead (see `references/cli-notes.md`).
 
-## Token efficiency (measured, `node tests/bench/measure-tokens.mjs`)
+## Token cost (measured characters, estimated tokens)
 
-Local project with 41 flags, one running experiment, a 4-problem fixture app. Counts are **estimates (characters / 4)**; no tokenizer was available.
+`node tests/bench/measure-tokens.mjs` counts the characters an agent would read in one scenario: find and plan the fix for a 4-problem fixture app. **Characters are measured; tokens are estimated as characters / 4** (no tokenizer offline, real counts differ by model).
 
-| | chars | ~tokens |
-|---|---:|---:|
-| A. Exploratory raw-CLI baseline (`flag list`, `feature list`, `feature get`, variant list, raw experiments / metrics / warehouse, read the source file) | 26,258 | 6,565 |
-| B. This skill: `diagnose` + dry-run plan | 3,121 | 781 |
-| Reduction | 88% | |
+| Project | A. raw CLI exploration (8 commands/reads) | B. this skill (SKILL.md + diagnose + dry-run + verify) | B vs A |
+|---|---:|---:|---|
+| 1 flag | 2,848 chars (~712 tok) | 10,803 chars (~2,701 tok) | **B is larger**: about 3.8x |
+| 41 flags | 26,300 chars (~6,575 tok) | 10,803 chars (~2,701 tok) | B is 59% smaller (82% smaller without the one-time SKILL.md load) |
 
-The baseline is an illustrative *minimum* exploration (an agent may read more); the skill's cost stays flat as the number of flags grows because `--jq` and the scripts trim the output.
+A grows with the number of flags (about 590 chars per flag); B does not. Break-even is about 15 flags, or about 4 flags if SKILL.md is already loaded. A is a defined illustrative baseline, not what every agent does; the 40 extra flags are synthetic. The skill's value on small projects is the safety workflow, not token savings.
 
 ## Safety (details in `references/safety.md`)
 
-Dry-run by default; `--execute` needs `--approve <planHash>` where the hash is re-derived from the *live* server and repo at apply time, so a changed state or edited plan file cannot ride on an old approval. Production environments (decided from the server's environment name) are refused unless the user names them and `--allow-production` is passed. Edits are exact string replacements inside the repo, refused for symlinks and files with uncommitted changes. The only Flagsmith mutation is naming a variant, enforced by an argv allowlist; string fields use `-f` so values like `@file` are never read from disk. The CLI is resolved from `FLAGSMITH_BIN`/`PATH` only and receives a minimal environment.
+Dry-run by default; `--execute` needs `--approve <approvalHash>`, re-derived from the *live* server and repo and bound to the exact fix ids, so a changed state, an edited plan file or a different subset cannot ride on an old approval. A hash cannot authenticate a human to a script an agent controls; for a real gate add `--confirm-tty` (asks on `/dev/tty`; run it yourself). Because the one Flagsmith mutation (naming a variant) is project-wide, a production environment anywhere in the project, or an unreadable environment list, blocks it unless the user names it and `--allow-production` is passed. Edits are exact string replacements inside the repo, refused for symlinks and files with uncommitted changes. The only Flagsmith mutation is naming a variant, enforced by an argv allowlist; string fields use `-f` so values like `@file` are never read from disk. The CLI is resolved from `FLAGSMITH_BIN`/`PATH` only and receives a minimal environment.
 
 ## Tests
 
-`npm run lab:up` at the repo root (self-hosted Flagsmith in Docker + seed), then `node --test tests/` here: 11 tests on the real lab through the official CLI, covering diagnosis, dry-run, approval gates, plan-file tampering, production refusal, dirty-file protection, planted-binary and symlink defences, bad-credential handling without leakage, the approved fix, and verification.
+`npm run lab:up` at the repo root (self-hosted Flagsmith in Docker + seed + Master API key), then `node --test tests/` here. The tests run through the official CLI against the real lab and cover: diagnosis, dry-run, subset-bound approval, plan-file tampering, production and unknown-environment-list refusal, git fail-closed behaviour, planted-binary, symlink, hardlink and non-UTF-8 defences, hostile source shapes, missing CLI, bad credentials without leakage, the approved fix, and verification.
 
 ## Limits (honest)
 

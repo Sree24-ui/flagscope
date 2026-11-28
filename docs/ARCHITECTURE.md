@@ -5,7 +5,7 @@ flowchart LR
   subgraph Browser["Your app (browser)"]
     APP["App code"] -->|getExperimentFlag / trackEvent| SDK["@flagsmith/flagsmith 12.6.0"]
     SDK -->|"init({ fetch: flagscope.fetch })"| FS["Flagscope\ninstrument + Doctor + Shadow-DOM overlay"]
-    FS -. "records HTTP outcomes, SDK calls\n(never headers or keys)" .-> FS
+    FS -. "records HTTP outcomes, SDK calls\n(origin and path only: no headers, query strings or keys)" .-> FS
   end
   SDK -->|"GET /api/v1/identities/"| API["Self-hosted Flagsmith API\n(Docker: Postgres + flagsmith/flagsmith)"]
   SDK -->|"POST /api/v1/events"| API
@@ -33,5 +33,5 @@ flowchart LR
 - **Evidence first.** A finding is only created from an observed HTTP response, an observed SDK call, a flag the SDK actually returned, or admin-API data. Without evidence a check is "not observable", never "pass". "Pass" is worded "no problem observed".
 - **Observation without hooks into SDK internals.** The SDK's events API is `@experimental @internal`; we only use its public methods and the documented `fetch` init option. We do not parse SDK log text by default (optional `tapConsole`).
 - **No secrets in the browser.** Flagscope never reads the environment key's headers or any admin credential. Warehouse evidence comes from a server you control (the lab server here) via `serverEvidence`.
-- **Synthetic traffic is always labelled.** Journeys say "natural" (Flagsmith's own bucketing of a real identity) or "forced", and the report states it is pre-launch QA, not conversion evidence.
+- **Synthetic traffic is always labelled.** Journeys read `data-assignment` from the page: `natural` (Flagsmith's own bucketing of a real identity, chosen at lab start) or `forced` (`--forced`: a local override, not a Flagsmith evaluation, no events sent). Journeys send no events unless `--send-events`. Reports state they are pre-launch QA, not conversion evidence.
 - **Planted defects are declared.** The lab shop contains two defects on purpose (phone-only overlap on `one_click`, icon-only button without a name) so the Journey Lab has something variant-specific to find. They are labelled in the code and README.
