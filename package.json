@@ -8,17 +8,23 @@
   ],
   "scripts": {
     "build": "npm run build -w flagscope",
-    "test": "npm test -w flagscope",
+    "test": "npm run test:unit && npm run test:integration",
     "typecheck": "npm run typecheck -w flagscope",
-    "lab:up": "docker compose -f infra/docker-compose.yml up -d && node infra/bootstrap.mjs",
+    "lab:up": "docker compose -f infra/docker-compose.yml up -d --wait && node infra/bootstrap.mjs",
     "lab:down": "docker compose -f infra/docker-compose.yml down",
     "demo": "npm run build && npm run build -w demo-shop && node apps/demo-shop/server.mjs",
     "journeys": "node apps/demo-shop/journeys/run.mjs",
     "test:skill": "node --test skills/flagsmith-experiment-doctor/tests/",
     "report": "npm run report -w flagscope",
-    "media": "node apps/demo-shop/media/capture.mjs"
+    "media": "node apps/demo-shop/media/capture.mjs",
+    "lab:reset": "docker compose -f infra/docker-compose.yml down -v && node -e \"require('fs').rmSync(require('os').homedir()+'/.config/flagscope',{recursive:true,force:true})\"",
+    "test:unit": "npm run test:unit -w flagscope",
+    "test:integration": "npm run test:integration -w flagscope"
   },
   "devDependencies": {
     "@flagsmith/cli": "2.0.0"
+  },
+  "engines": {
+    "node": ">=20.11"
   }
 }

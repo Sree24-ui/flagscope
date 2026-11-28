@@ -8,11 +8,17 @@ import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 const BASE = process.env.SHOP_URL ?? 'http://127.0.0.1:5173'
 const OUT = new URL('./', import.meta.url)
 const SHOTS = new URL('./shots/', import.meta.url)
-const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null // e.g. mobile:one_click
-rmSync(SHOTS, { recursive: true, force: true }); mkdirSync(SHOTS, { recursive: true })
+const arg = (n) => (process.argv.includes(`--${n}`) ? process.argv[process.argv.indexOf(`--${n}`) + 1] : null)
+const only = arg('only') // e.g. mobile:one_click (does not touch the other results)
+const withForced = process.argv.includes('--forced') // also run each persona with the variant FORCED locally (a test override, not Flagsmith)
+const sendEvents = process.argv.includes('--send-events') // default: journeys send NO conversion events to Flagsmith
+if (!only) rmSync(SHOTS, { recursive: true, force: true })
+mkdirSync(SHOTS, { recursive: true })
 
-const cfg = await (await fetch(`${BASE}/lab/config`)).json()
-const VARIANTS = [{ name: 'standard', identity: cfg.identities.control }, { name: 'one_click', identity: cfg.identities.variant }]
+let cfg
+try { cfg = await (await fetch(`${BASE}/lab/config`)).json() } catch { console.error(`The lab shop is not running at ${BASE}.\nStart it in another terminal:  npm run demo   (needs: npm run lab:up)`); process.exit(2) }
+const VARIANTS = [{ name: 'standard', identity: cfg.identities.control, force: null }, { name: 'one_click', identity: cfg.identities.variant, force: null }]
+if (withForced) VARIANTS.push({ name: 'standard', identity: cfg.identities.variant, force: 'standard' }, { name: 'one_click', identity: cfg.identities.control, force: 'one_click' })
 const PERSONAS = [
   { id: 'first-time', label: 'First-time visitor', ctx: { viewport: { width: 1280, height: 800 } } },
   { id: 'returning', label: 'Returning customer', ctx: { viewport: { width: 1280, height: 800 } }, reload: true },
@@ -35,8 +41,9 @@ async function runCell(browser, persona, variant) {
   const t0 = Date.now()
   let failure = null
   try {
-    await step('Open checkout', async () => { await page.goto(`${BASE}/?identity=${variant.identity}&scope=off`); await page.getByTestId('lab-note').waitFor() })
-    await step(`Served variant is ${variant.name}`, async () => { const v = await page.getByTestId('pay').getAttribute('data-variant'); if (v !== variant.name) throw new Error(`expected ${variant.name}, page shows ${v}`) })
+    await step('Open checkout', async () => { await page.goto(`${BASE}/?identity=${variant.identity}&scope=off${sendEvents ? '' : '&events=off'}${variant.force ? `&force=${variant.force}` : ''}`); await page.getByTestId('lab-note').waitFor() })
+    let assignment = 'natural'
+    await step(`Served variant is ${variant.name}`, async () => { const pay = page.getByTestId('pay'); const v = await pay.getAttribute('data-variant'); assignment = await pay.getAttribute('data-assignment'); if (v !== variant.name) throw new Error(`expected ${variant.name}, page shows ${v}`); if (assignment !== (variant.force ? 'forced' : 'natural')) throw new Error(`assignment mismatch: expected ${variant.force ? 'forced' : 'natural'}, page says ${assignment}`) })
     if (persona.reload) await step('Reload (returning visit)', async () => { await page.reload(); await page.getByTestId('lab-note').waitFor() })
     if (persona.keyboard) {
       await step('Find pay button by role and accessible name', async () => { try { await page.getByRole('button', { name: /pay|buy|continue/i }).waitFor() } catch { const found = await page.getByRole('button').evaluateAll((els) => els.map((e) => JSON.stringify((e.getAttribute('aria-label') ?? e.textContent ?? '').trim()))); throw new Error(`No button has an accessible name matching pay/buy/continue. Buttons found: ${found.join(', ') || 'none'} (empty name = icon-only button)`) } })
@@ -54,13 +61,13 @@ async function runCell(browser, persona, variant) {
     failure = [lines[0], cause && cause !== lines[0] ? cause.replace(/^-\s*/, '') : null].filter(Boolean).join(' — ')
   } }
   const ms = Date.now() - t0
-  const base = `${persona.id}-${variant.name}`
-  const cell = { persona: persona.label, personaId: persona.id, variant: variant.name, assignment: 'natural', status: failure ? 'fail' : 'pass', ms, steps }
+  const base = `${persona.id}-${variant.name}${variant.force ? '-forced' : ''}`
+  const cell = { persona: persona.label, personaId: persona.id, variant: variant.name, assignment: variant.force ? 'forced' : 'natural', status: failure ? 'fail' : 'pass', ms, steps }
   if (failure) {
     cell.reason = failure
     cell.screenshot = `/journeys/shots/${base}.png`
     cell.trace = `journeys/shots/${base}.trace.zip`
-    cell.reproduce = `npm run journeys -w demo-shop -- --only ${persona.id}:${variant.name}`
+    cell.reproduce = `npm run journeys -- --only ${persona.id}:${variant.name}${variant.force ? ' --forced' : ''}`
     await page.screenshot({ path: new URL(`${base}.png`, SHOTS).pathname })
     await context.tracing.stop({ path: new URL(`${base}.trace.zip`, SHOTS).pathname })
   } else await context.tracing.stop()
@@ -72,12 +79,14 @@ const browser = await launch()
 const cells = []
 for (const p of PERSONAS) for (const v of VARIANTS) {
   if (only && only !== `${p.id}:${v.name}`) continue
+  if (v.force && !withForced) continue
   const c = await runCell(browser, p, v)
   cells.push(c)
-  console.log(`${c.status === 'pass' ? 'PASS' : 'FAIL'}  ${p.id.padEnd(10)} x ${v.name.padEnd(9)} ${String(c.ms).padStart(5)} ms${c.reason ? '  ' + c.reason : ''}`)
+  console.log(`${c.status === 'pass' ? 'PASS' : 'FAIL'}  ${p.id.padEnd(10)} x ${v.name.padEnd(9)} ${c.assignment.padEnd(7)} ${String(c.ms).padStart(5)} ms${c.reason ? '  ' + c.reason : ''}`)
 }
 await browser.close()
-const report = { generatedAt: new Date().toISOString(), synthetic: true, note: 'Scripted personas against a lab app. Not real users; no conversion claims.', cells }
-writeFileSync(new URL('report.json', OUT), JSON.stringify(report, null, 2))
+const report = { generatedAt: new Date().toISOString(), synthetic: true, eventsSent: sendEvents, partial: !!only, note: `Scripted personas against a lab app. Not real users; no conversion claims. ${sendEvents ? 'Conversion events WERE sent to the lab warehouse (--send-events).' : 'No conversion events were sent.'} "forced" cells use a local override, not a Flagsmith evaluation.`, cells }
+writeFileSync(new URL(only ? 'report.only.json' : 'report.json', OUT), JSON.stringify(report, null, 2))
 const failed = cells.filter((c) => c.status === 'fail').length
-console.log(`\n${cells.length - failed}/${cells.length} passed. Report: apps/demo-shop/journeys/report.json`)
+console.log(`\n${cells.length - failed}/${cells.length} passed. Report: apps/demo-shop/journeys/${only ? 'report.only.json (partial; report.json untouched)' : 'report.json'}`)
+console.log(`Events sent to Flagsmith: ${sendEvents ? 'yes (--send-events)' : 'none'}. Synthetic personas: results are QA outcomes, not conversion evidence.`)

@@ -25,7 +25,9 @@
     "build": "esbuild src/index.ts src/doctor.ts --bundle --splitting --format=esm --outdir=dist --target=es2022 && tsc -p tsconfig.build.json --emitDeclarationOnly",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "report": "esbuild test/report.ts --bundle --platform=node --format=esm --outfile=dist/report.mjs --log-level=error --external:@flagsmith/flagsmith && node dist/report.mjs"
+    "report": "esbuild test/report.ts --bundle --platform=node --format=esm --outfile=dist/report.mjs --log-level=error --external:@flagsmith/flagsmith && node dist/report.mjs",
+    "test:unit": "vitest run test/doctor.unit.test.ts test/doctor.fuzz.test.ts test/instrument.test.ts",
+    "test:integration": "node test/require-lab.mjs && vitest run test/doctor.integration.test.ts test/fault.integration.test.ts"
   },
   "peerDependencies": {
     "@flagsmith/flagsmith": ">=12.6.0 <13"
@@ -35,5 +37,6 @@
     "esbuild": "^0.25.0",
     "typescript": "^5.6.0",
     "vitest": "^5.1.2"
-  }
+  },
+  "sideEffects": false
 }

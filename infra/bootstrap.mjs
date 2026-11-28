@@ -15,6 +15,17 @@ mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 })
 const state = existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : {}
 const save = () => { writeFileSync(FILE, JSON.stringify(state, null, 2), { mode: 0o600 }); chmodSync(FILE, 0o600) }
 
+// Wait for the API: `docker compose up -d` returns before Flagsmith has finished migrating (~35-60 s).
+const waitHealthy = async (seconds = 180) => {
+  for (let i = 0; i < seconds / 3; i++) {
+    try { if ((await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(2500) })).ok) return } catch { /* not up yet */ }
+    if (i === 0) console.log(`Waiting for Flagsmith at ${BASE} (first start takes up to a minute)...`)
+    await new Promise((r) => setTimeout(r, 3000))
+  }
+  console.error(`Flagsmith did not become healthy at ${BASE}. Is Docker running? Try: docker compose -f infra/docker-compose.yml logs flagsmith`); process.exit(1)
+}
+await waitHealthy()
+
 const call = async (method, path, body, auth = true) => {
   const res = await fetch(`${API}${path}`, {
     method,
@@ -27,6 +38,11 @@ const call = async (method, path, body, auth = true) => {
 }
 const must = (r, what) => { if (!r.ok) throw new Error(`${what} failed: ${r.status} ${JSON.stringify(r.json).slice(0, 300)}`); return r.json }
 
+// A stored token that no longer works means the database was recreated (e.g. `down -v`) but lab.json survived.
+if (state.token) {
+  const me = await call('GET', '/organisations/')
+  if (me.status === 401 || me.status === 403) { console.error(`Stored credentials in ${FILE} do not match this Flagsmith (database was reset?). Run: npm run lab:reset`); process.exit(1) }
+}
 if (!state.token) {
   state.email = 'admin@flagscope.local'
   state.password = randomBytes(12).toString('base64url')
@@ -54,5 +70,7 @@ if (!state.experimentId) {
   must(await call('POST', `/environments/${state.envKey}/experiments/${state.experimentId}/start/`), 'start experiment')
   save()
 }
+// Master API key: needed by the official Flagsmith CLI (skill tests, benchmark, media capture). Legacy user tokens are rejected by the CLI.
+if (!state.masterKey) { const k = must(await call('POST', `/organisations/${state.orgId}/master-api-keys/`, { name: 'flagscope-lab-cli' }), 'master api key'); state.masterKey = k.key; save() }
 console.log(JSON.stringify({ baseUrl: BASE, envKey: state.envKey, eventsApiUrl: `${BASE}/api/`, flag: 'checkout_flow', experimentId: state.experimentId }, null, 2))
 console.log(`Secrets (admin token) written to ${FILE} (outside the repo, mode 600).`)

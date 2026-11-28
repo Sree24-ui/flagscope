@@ -4,12 +4,16 @@ import { createServer } from 'node:http'
 import { existsSync, readFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
 import { homedir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 
 const PORT = Number(process.env.PORT ?? 5173)
 const FLAGSMITH = process.env.FLAGSMITH_URL ?? 'http://127.0.0.1:8000'
-const lab = JSON.parse(readFileSync(process.env.FLAGSCOPE_LAB_FILE ?? join(homedir(), '.config/flagscope/lab.json'), 'utf8'))
-const PUBLIC = new URL('./public/', import.meta.url).pathname
-const JOURNEY_FILE = new URL('./journeys/report.json', import.meta.url)
+const LAB_FILE = process.env.FLAGSCOPE_LAB_FILE ?? join(homedir(), '.config/flagscope/lab.json')
+if (!existsSync(LAB_FILE)) { console.error(`No lab credentials at ${LAB_FILE}.\nRun: npm run lab:up   (starts self-hosted Flagsmith and seeds it)`); process.exit(1) }
+try { if (!(await fetch(`${FLAGSMITH}/health`, { signal: AbortSignal.timeout(3000) })).ok) throw new Error('unhealthy') } catch { console.error(`Flagsmith is not reachable at ${FLAGSMITH}.\nRun: npm run lab:up`); process.exit(1) }
+const lab = JSON.parse(readFileSync(LAB_FILE, 'utf8'))
+const PUBLIC = fileURLToPath(new URL('./public/', import.meta.url))
+const JOURNEY_FILE = fileURLToPath(new URL('./journeys/report.json', import.meta.url))
 
 const BROKEN = () => ({ enableEvents: true, eventsApiUrl: `${FLAGSMITH}/`, useExperimentFlag: false, metricName: 'purchase_complete' })
 let cfg = BROKEN()
@@ -73,7 +77,7 @@ createServer(async (req, res) => {
     if (url.pathname === '/lab/reset' && req.method === 'POST') { cfg = BROKEN(); await setVariantKey(null); return send(res, 200, { ok: true }) }
     if (url.pathname === '/lab/journeys') return existsSync(JOURNEY_FILE) ? send(res, 200, readFileSync(JOURNEY_FILE, 'utf8')) : send(res, 404, { error: 'no report yet' })
     if (url.pathname === '/favicon.ico') return send(res, 204, '')
-    if (url.pathname.startsWith('/journeys/shots/')) { const f = new URL('.' + url.pathname, import.meta.url); return existsSync(f) ? send(res, 200, readFileSync(f), MIME[extname(f.pathname)] ?? 'application/octet-stream') : send(res, 404, 'nf', 'text/plain') }
+    if (url.pathname.startsWith('/journeys/shots/')) { const f = fileURLToPath(new URL('.' + url.pathname, import.meta.url)); return existsSync(f) ? send(res, 200, readFileSync(f), MIME[extname(f)] ?? 'application/octet-stream') : send(res, 404, 'nf', 'text/plain') }
     const rel = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^(\.\.[/\\])+/, '')
     const file = join(PUBLIC, rel)
     if (!file.startsWith(PUBLIC) || !existsSync(file)) return send(res, 404, 'not found', 'text/plain')
