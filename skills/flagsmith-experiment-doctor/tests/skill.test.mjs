@@ -209,7 +209,10 @@ test('approved apply fixes Flagsmith (via the CLI) and the code; audit has inten
   assert.ok(lines.findIndex((l) => l.event === 'intent') < lines.findIndex((l) => l.event === 'applied'), 'intent is recorded before the change')
   const v = run('verify.mjs', ['--env', LAB.envKey, '--repo', repo], ENV, repo)
   assert.ok(['verified', 'resolved_with_gaps'].includes(v.json.status), v.raw); assert.ok(v.json.notProven.length > 0)
-  const ev = run('verify.mjs', ['--env', LAB.envKey, '--repo', repo, '--identity', 'shopper_b001'], ENV, repo)
+  // bucketing depends on the environment key, so find an identity Flagsmith puts in the variant instead of hard-coding one
+  let vid = ''; for (let i = 1; i < 80 && !vid; i++) { const id = `probe_${i}`; const r = await fetch(`${BASE}/api/v1/identities/?identifier=${id}`, { headers: { 'X-Environment-Key': LAB.envKey } }); const fl = (await r.json()).flags.find((x) => x.feature.name === 'checkout_flow'); if (fl?.feature_state_value === 'one_click') vid = id }
+  assert.ok(vid, 'no identity bucketed into the variant')
+  const ev = run('verify.mjs', ['--env', LAB.envKey, '--repo', repo, '--identity', vid], ENV, repo)
   assert.equal(ev.json.evaluate[0].flag, 'checkout_flow'); assert.equal(ev.json.evaluate[0].value, 'one_click')
   assert.equal(run('verify.mjs', ['--env', LAB.envKey, '--repo', repo, '--identity', '"; drop'], ENV, repo).json.evaluate.ok, false)
 })

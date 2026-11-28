@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { launch } from '../journeys/browser.mjs'
 const BASE = process.env.SHOP_URL ?? 'http://127.0.0.1:5173'
+// Bucketing depends on the Flagsmith environment, so ask the lab server for an identity that really lands in the variant.
+const VARIANT_ID = (await (await fetch(`${BASE}/lab/config`)).json()).identities.variant
 const OUT = fileURLToPath(new URL('../../../docs/qa/screens/', import.meta.url)); mkdirSync(OUT, { recursive: true })
 await fetch(`${BASE}/lab/reset`, { method: 'POST', headers: { 'X-Lab': '1' } })
 const b = await launch()
@@ -11,7 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const sh = (p, s) => p.locator(s)
 async function session(w, h, name, steps) {
   const ctx = await b.newContext({ viewport: { width: w, height: h }, hasTouch: w < 800, deviceScaleFactor: 1 }); const p = await ctx.newPage()
-  await p.goto(`${BASE}/?identity=shopper_b001`); await p.getByTestId('lab-note').waitFor(); await sleep(500)
+  await p.goto(`${BASE}/?identity=${VARIANT_ID}`); await p.getByTestId('lab-note').waitFor(); await sleep(500)
   await steps(p); await ctx.close()
 }
 const pay = (p) => p.evaluate(() => document.getElementById('pay').click()).then(() => sleep(2200))

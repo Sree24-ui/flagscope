@@ -6,10 +6,12 @@ import { launch } from '../journeys/browser.mjs'
 const require = createRequire(import.meta.url)
 const AXE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')
 const BASE = process.env.SHOP_URL ?? 'http://127.0.0.1:5173'
+// Bucketing depends on the Flagsmith environment, so ask the lab server for an identity that really lands in the variant.
+const VARIANT_ID = (await (await fetch(`${BASE}/lab/config`)).json()).identities.variant
 const results = []
 const rec = (area, name, ok, detail = '') => { results.push({ area, name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  [${area}] ${name}${detail ? '  — ' + detail : ''}`) }
 const browser = await launch()
-const fresh = async (opts = {}, url = `${BASE}/?identity=shopper_b001`) => {
+const fresh = async (opts = {}, url = `${BASE}/?identity=${VARIANT_ID}`) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...opts }); const page = await ctx.newPage()
   const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
   await page.goto(url); await page.getByTestId('lab-note').waitFor(); await page.waitForTimeout(400)
@@ -37,7 +39,7 @@ const hosts = (page) => page.evaluate(() => document.querySelectorAll('[data-fla
   await ctx.close() }
 
 // 3. keyboard + focus
-{ const { ctx, page } = await fresh({}, `${BASE}/?identity=shopper_b001&scope=on`)
+{ const { ctx, page } = await fresh({}, `${BASE}/?identity=${VARIANT_ID}&scope=on`)
   await page.evaluate(() => window.__flagscope.close())
   await page.keyboard.press('Tab'); const launcher = await page.evaluate(() => document.activeElement === document.querySelector('[data-flagscope]'))
   for (let i = 0; i < 6 && !launcher; i++) await page.keyboard.press('Tab')
