@@ -9,6 +9,8 @@ const eventsOf = (s: Snapshot) => s.http.filter((h) => h.kind === 'events')
 const experimentFlags = (s: Snapshot) => s.flags.filter((f) => f.experiment?.inExperiment)
 const attempted = (s: Snapshot) => s.calls.filter((c) => c.api === 'trackEvent' || c.api === 'trackExposureEvent' || c.api === 'getExperimentFlag')
 
+const show = (v: unknown) => (v === undefined ? '(none)' : JSON.stringify(v))
+const outcome = (e: HttpRecord) => e.status ?? e.error ?? 'no response'
 const f = (id: string, status: Status, title: string, body: Omit<Finding, 'id' | 'status' | 'title'>): Finding => ({ id, status, title, ...body })
 
 function lev(a: string, b: string) {
@@ -32,12 +34,12 @@ export function checkEventsEndpoint(s: Snapshot): Finding {
   const dests = [...new Set(ev.map((e) => host(e.url)))]
   const apiHost = host(s.apiUrl)
   const toCloud = dests.includes(CLOUD_EVENTS_HOST)
-  if (toCloud && apiHost && !isFlagsmithCloud(apiHost)) return f('events-endpoint', 'fail', 'Events endpoint', { ...base, what: `Flags come from ${apiHost}, but events are sent to Flagsmith Cloud (${CLOUD_EVENTS_HOST}).`, evidence: ev.map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'Set `eventProcessorConfig.eventsApiUrl` to your Flagsmith API URL ending in `/api/` (Flagsmith-database warehouse) or to your ingestion service URL.' })
-  if (apiHost && !dests.includes(apiHost) && !(isFlagsmithCloud(apiHost) && dests.every(isFlagsmithCloud))) return f('events-endpoint', 'warn', 'Events endpoint', { ...base, what: `Events go to ${dests.join(', ')}, not to the flags host ${apiHost}.`, evidence: ev.map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'Fine if that is your ingestion service. Otherwise point `eventsApiUrl` at your Flagsmith API URL ending in `/api/`.' })
+  if (toCloud && apiHost && !isFlagsmithCloud(apiHost)) return f('events-endpoint', 'fail', 'Events endpoint', { ...base, what: `Flags come from ${apiHost}, but events are sent to Flagsmith Cloud (${CLOUD_EVENTS_HOST}).`, evidence: ev.map((e) => `${e.method} ${e.url} -> ${outcome(e)}`), fix: 'Set `eventProcessorConfig.eventsApiUrl` to your Flagsmith API URL ending in `/api/` (Flagsmith-database warehouse) or to your ingestion service URL.' })
+  if (apiHost && !dests.includes(apiHost) && !(isFlagsmithCloud(apiHost) && dests.every(isFlagsmithCloud))) return f('events-endpoint', 'warn', 'Events endpoint', { ...base, what: `Events go to ${dests.join(', ')}, not to the flags host ${apiHost}.`, evidence: ev.map((e) => `${e.method} ${e.url} -> ${outcome(e)}`), fix: 'Fine if that is your ingestion service. Otherwise point `eventsApiUrl` at your Flagsmith API URL ending in `/api/`.' })
   const expectedPath = (() => { try { return new URL('events', new URL(s.apiUrl ?? '')).pathname } catch { return '' } })()
   const sameHostWrongPath = expectedPath ? ev.filter((e) => host(e.url) === apiHost && new URL(e.url).pathname !== expectedPath) : []
-  if (sameHostWrongPath.length) return f('events-endpoint', 'fail', 'Events endpoint', { ...base, what: `Events go to ${new URL(sameHostWrongPath[0]!.url).pathname} on the flags server, but that server receives them at ${expectedPath}.`, evidence: sameHostWrongPath.slice(0, 2).map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'The SDK appends v1/events itself, so set eventProcessorConfig.eventsApiUrl to the flags server URL ending in /api/.' })
-  return f('events-endpoint', 'pass', 'Events endpoint', { ...base, what: `Events are sent to ${dests.join(', ')}.`, evidence: ev.slice(-3).map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'None needed.' })
+  if (sameHostWrongPath.length) return f('events-endpoint', 'fail', 'Events endpoint', { ...base, what: `Events go to ${new URL(sameHostWrongPath[0]!.url).pathname} on the flags server, but that server receives them at ${expectedPath}.`, evidence: sameHostWrongPath.slice(0, 2).map((e) => `${e.method} ${e.url} -> ${outcome(e)}`), fix: 'The SDK appends v1/events itself, so set eventProcessorConfig.eventsApiUrl to the flags server URL ending in /api/.' })
+  return f('events-endpoint', 'pass', 'Events endpoint', { ...base, what: `Events are sent to ${dests.join(', ')}.`, evidence: ev.slice(-3).map((e) => `${e.method} ${e.url} -> ${outcome(e)}`), fix: 'None needed.' })
 }
 
 export function checkEventsDelivery(s: Snapshot): Finding {
@@ -46,13 +48,15 @@ export function checkEventsDelivery(s: Snapshot): Finding {
   if (!ev.length) return f('events-delivery', 'unknown', 'Event delivery', { ...base, what: 'No events request has been observed.', why: 'Delivery can only be judged from real responses.', evidence: [], fix: 'Trigger an exposure or `trackEvent` then `flushEvents()`.' })
   const refused = ev.filter((e) => e.status === 401 || e.status === 403)
   const wrongPath = ev.filter((e) => e.status === 404 || e.status === 405)
+  const rejected = ev.filter((e) => e.status !== undefined && e.status >= 400 && e.status < 500 && ![401, 403, 404, 405, 408, 429].includes(e.status))
   const transient = ev.filter((e) => e.error || (e.status !== undefined && (e.status >= 500 || e.status === 408 || e.status === 429)))
-  const line = (e: HttpRecord) => `${e.method} ${e.url} -> ${e.status ?? e.error}`
+  const line = (e: HttpRecord) => `${e.method} ${e.url} -> ${outcome(e)}`
   if (refused.length) return f('events-delivery', 'fail', 'Event delivery', { ...base, what: `The events endpoint refused the environment key (HTTP ${refused[0]!.status}). The SDK stops tracking after this, silently.`, why: 'On a 401/403 the SDK drops the buffered events and disables event tracking until the page reloads. Nothing appears in the UI.', evidence: refused.map(line), fix: 'Send events to the server that issued the key: set `eventProcessorConfig.eventsApiUrl` correctly, then reload.' })
   if (wrongPath.length) return f('events-delivery', 'fail', 'Event delivery', { ...base, what: `The events URL answered HTTP ${wrongPath[0]!.status}: the path is wrong, and the SDK dropped the batch.`, why: 'Other 4xx responses are treated as rejected and the batch is discarded without retry.', evidence: wrongPath.map(line), fix: 'The SDK appends `v1/events` itself: `eventsApiUrl` must end with `/api/` for the Flagsmith-database warehouse.' })
+  if (rejected.length) return f('events-delivery', 'fail', 'Event delivery', { ...base, what: `The events endpoint rejected the batch (HTTP ${rejected[0]!.status}). The SDK drops a rejected batch and does not retry it.`, why: 'Flagsmith refuses malformed batches: event names/values of the wrong type, timestamps older than 10 days or more than 24 h ahead, or a body over 2 MiB.', evidence: rejected.map(line), fix: 'Inspect the request body in the Network tab and the response text; fix the event payload.' })
   if (transient.length && !ev.some((e) => e.status && e.status >= 200 && e.status < 300)) return f('events-delivery', 'warn', 'Event delivery', { ...base, what: 'Events requests are failing (network error or 5xx). The SDK retries up to 3 times and keeps the batch for the next flush.', why: 'Events may be delayed or lost if the page closes first.', evidence: transient.map(line), fix: 'Check that the events endpoint is reachable from the browser (CORS, TLS, network).' })
   if (ev.some((e) => e.status && e.status >= 200 && e.status < 300)) return f('events-delivery', 'pass', 'Event delivery', { ...base, what: 'The events endpoint accepted the SDK\'s requests (HTTP 2xx). Accepted does not prove the warehouse stored them.', why: 'Storage is only observable server-side; see the warehouse check.', evidence: ev.slice(-3).map(line), fix: 'None needed.' })
-  return f('events-delivery', 'unknown', 'Event delivery', { ...base, what: 'Events requests are in flight.', why: '', evidence: ev.map(line), fix: 'Re-check in a moment.' })
+  return f('events-delivery', 'warn', 'Event delivery', { ...base, what: 'The events endpoint answered with a status Flagscope does not recognise as success.', why: 'Only HTTP 2xx means the batch was accepted.', evidence: ev.map(line), fix: 'Check the response in the Network tab; redirects (3xx) usually mean a wrong URL or proxy.' })
 }
 
 export function checkExposure(s: Snapshot): Finding {
@@ -77,15 +81,15 @@ export function checkVariantName(s: Snapshot): Finding {
   const base = { why: 'Results are split by variant name. A variant with no name is served normally, but its exposure is stored with an empty value and the experiment cannot attribute outcomes to it.', where: 'Flagsmith: the multivariate option\'s `key` (feature -> value options)' }
   const bad = exps.filter((x) => (x.variant === null || x.variant === undefined || x.variant === '') && x.enabled)
   const emptyExposure = eventsOf(s).flatMap((e) => (e.events ?? []).filter((ev) => ev.event === '$flag_exposure' && (ev.value === null || ev.value === '')))
-  if (bad.length || emptyExposure.length) return f('variant-name', 'fail', 'Variation names', { ...base, what: `${bad.map((x) => x.name).join(', ') || 'An experiment flag'} is served with no variant name (value ${bad.map((x) => JSON.stringify(x.value)).join(', ') || 'unknown'}).`, evidence: [...bad.map((x) => `${x.name}: variant=${JSON.stringify(x.variant)}, value=${JSON.stringify(x.value)}, inExperiment=true`), ...emptyExposure.slice(0, 2).map((e) => `$flag_exposure sent for ${e.feature_name} with an empty value`)], repro: 'Identify a user bucketed into the non-control variant and inspect `flagsmith.getAllFlags()`: `variant` is null.', fix: 'Set a `key` on the multivariate option (PUT /api/v1/projects/<p>/features/<f>/mv-options/<o>/ with {"key":"<name>", ...}), then re-check.' })
-  if (exps.length) return f('variant-name', 'pass', 'Variation names', { ...base, what: 'Every experiment flag in use has a variant name.', evidence: exps.map((x) => `${x.name}: variant=${JSON.stringify(x.variant)}`), repro: 'Inspect `flagsmith.getAllFlags()`.', fix: 'None needed.' })
+  if (bad.length || emptyExposure.length) return f('variant-name', 'fail', 'Variation names', { ...base, what: `${bad.map((x) => x.name).join(', ') || 'An experiment flag'} is served with no variant name (value ${bad.map((x) => show(x.value)).join(', ') || 'unknown'}).`, evidence: [...bad.map((x) => `${x.name}: variant=${show(x.variant)}, value=${show(x.value)}, inExperiment=true`), ...emptyExposure.slice(0, 2).map((e) => `$flag_exposure sent for ${e.feature_name} with an empty value`)], repro: 'Identify a user bucketed into the non-control variant and inspect `flagsmith.getAllFlags()`: `variant` is null.', fix: 'Set a `key` on the multivariate option (PUT /api/v1/projects/<p>/features/<f>/mv-options/<o>/ with {"key":"<name>", ...}), then re-check.' })
+  if (exps.length) return f('variant-name', 'pass', 'Variation names', { ...base, what: 'Every experiment flag in use has a variant name.', evidence: exps.map((x) => `${x.name}: variant=${show(x.variant)}`), repro: 'Inspect `flagsmith.getAllFlags()`.', fix: 'None needed.' })
   return f('variant-name', 'unknown', 'Variation names', { ...base, what: 'No experiment flag seen yet for this identity.', evidence: [], repro: 'Identify a user and re-check.', fix: 'None until an experiment is running.' })
 }
 
 export function checkIdentity(s: Snapshot): Finding {
   const base = { why: 'Experiments assign variants per identity. Without one, `getExperimentFlag` returns the plain flag and records no exposure.', where: '`flagsmith.init({ identity })` / `flagsmith.identify()`' }
   const noId = s.calls.filter((c) => c.api === 'getExperimentFlag' && !c.identity)
-  if (noId.length) return f('identity', 'fail', 'Identity', { ...base, what: `getExperimentFlag(${JSON.stringify(noId[0]!.name)}) was called with no identity set.`, evidence: noId.slice(0, 3).map((c) => `getExperimentFlag("${c.name}") with identity=null`), repro: 'Call getExperimentFlag before identify().', fix: 'Pass `identity` to init or call `await flagsmith.identify(userId)` first. For anonymous visitors use a stable generated id.' })
+  if (noId.length) return f('identity', 'fail', 'Identity', { ...base, what: `getExperimentFlag(${show(noId[0]!.name ?? '(no name)')}) was called with no identity set.`, evidence: noId.slice(0, 3).map((c) => `getExperimentFlag("${c.name ?? '(no name)'}") with identity=null`), repro: 'Call getExperimentFlag before identify().', fix: 'Pass `identity` to init or call `await flagsmith.identify(userId)` first. For anonymous visitors use a stable generated id.' })
   if (s.identity) return f('identity', 'pass', 'Identity', { ...base, what: 'An identity is set.', evidence: [`identity=${s.identity}`], repro: 'Inspect the identity on the SDK.', fix: 'None needed.' })
   return f('identity', 'unknown', 'Identity', { ...base, what: 'No identity is set and no experiment call has been seen.', evidence: [], repro: 'Re-check after the first experiment read.', fix: 'Set an identity before reading experiment flags.' })
 }
@@ -135,8 +139,38 @@ export function checkWarehouse(s: Snapshot): Finding {
 export const CHECKS = [checkEventsEnabled, checkIdentity, checkExposure, checkVariantName, checkEventsEndpoint, checkEventsDelivery, checkWarehouse, checkMetricNames, checkBuffer]
 
 const ORDER: Record<Status, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 }
-export function diagnose(s: Snapshot): Finding[] {
-  return CHECKS.map((c) => c(s)).sort((a, b) => ORDER[a.status] - ORDER[b.status])
+const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d)
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined)
+const rec = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** Coerce anything into a well-formed Snapshot. Host-supplied input (metricEvents, serverEvidence, wrapped SDK data) is
+ *  untrusted: bad shapes must degrade a check to "not observable", never crash the UI or print "undefined". */
+export function normalize(raw: unknown): Snapshot {
+  const s: Record<string, any> = rec(raw) ? raw : {}
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter(rec) : [])
+  const sv = rec(s.server) ? s.server : undefined
+  return {
+    now: num(s.now, Date.now()), sdkVersion: str(s.sdkVersion), apiUrl: str(s.apiUrl), eventsEnabled: s.eventsEnabled === true, identity: str(s.identity) || null,
+    flags: list(s.flags).filter((x) => typeof x.name === 'string').map((x) => ({ name: x.name, enabled: x.enabled === true, value: x.value, variant: typeof x.variant === 'string' ? x.variant : null, experiment: rec(x.experiment) ? { id: num(x.experiment.id, 0), name: str(x.experiment.name) || 'unnamed experiment', inExperiment: x.experiment.inExperiment === true } : undefined })),
+    http: list(s.http).map((h) => ({ id: num(h.id, 0), at: num(h.at, 0), kind: h.kind === 'events' || h.kind === 'flags' ? h.kind : 'other', method: str(h.method) || 'GET', url: str(h.url) || '', status: typeof h.status === 'number' && Number.isFinite(h.status) ? h.status : undefined, error: str(h.error), ms: typeof h.ms === 'number' ? h.ms : undefined, events: Array.isArray(h.events) ? h.events.filter(rec).map((e) => ({ event: str(e.event) ?? '', feature_name: str(e.feature_name) ?? null, identifier: str(e.identifier) ?? null, value: str(e.value) ?? null })) : undefined })),
+    calls: list(s.calls).filter((c) => typeof c.api === 'string').map((c) => ({ at: num(c.at, 0), api: c.api, name: str(c.name), identity: str(c.identity) || null, error: str(c.error) })),
+    logs: strs(s.logs) ?? [], metricEvents: strs(s.metricEvents),
+    server: sv ? { warehouseConnected: sv.warehouseConnected === true, storedEventNames: strs(sv.storedEventNames) ?? [], metricEvents: strs(sv.metricEvents) ?? [], lastEventAt: typeof sv.lastEventAt === 'number' && Number.isFinite(sv.lastEventAt) ? sv.lastEventAt : undefined } : undefined,
+  }
+}
+
+/** A check that throws must not take the others (or the UI) down, and must never read as healthy. */
+function safely(check: (s: Snapshot) => Finding, s: Snapshot): Finding {
+  try { return check(s) } catch (e: any) {
+    const id = check.name.replace(/^check/, '').replace(/([A-Z])/g, (m, c, i) => (i ? '-' : '') + c.toLowerCase())
+    return { id, status: 'unknown', title: id.replace(/-/g, ' '), what: 'This check could not run on the data it was given.', why: 'Flagscope refuses to guess when its input is malformed.', where: 'Flagscope', evidence: [], repro: 'Re-run after reloading the page; if it persists, file an issue with the snapshot.', fix: `Internal error: ${String(e?.message ?? e).slice(0, 120)}` }
+  }
+}
+
+export function diagnose(input: Snapshot): Finding[] {
+  const s = normalize(input)
+  return CHECKS.map((c) => safely(c, s)).sort((a, b) => ORDER[a.status] - ORDER[b.status])
 }
 export function summarise(findings: Finding[]) {
   const n = (st: Status) => findings.filter((x) => x.status === st).length

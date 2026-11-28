@@ -7,3 +7,4 @@ Machine: M1 8 GB, swap ~10.8/12 GB used at start; browser runs are sequential.
 ## Entries
 - 13:11 Baseline recorded; independent read-only audit workflow launched (6 areas).
 - 13:12 npm audit: 3 dev-only advisories (vitest/tinypool). Upgraded vitest 3 -> 5.1.2: 0 vulnerabilities, 16/16 package tests still pass.
+- 13:14 Hostile tests written: Doctor fuzz (3000 seeded snapshots), instrument tests, fault injection proxy (400/401/403/404/405/429/500/503, hang, drop, malformed JSON, large batch). Bugs found+fixed: diagnose() threw on malformed host input (P1), undefined/NaN leaks in messages (P2), snapshot() threw when getAllFlags threw (P1), second instrument() gave a blind observer (P2), HTTP 400 rendered as 'unknown/in flight' (P1).

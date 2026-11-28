@@ -29,7 +29,19 @@ export interface InstrumentOptions {
 }
 
 
-export function instrument(flagsmith: FlagsmithLike, initial: InstrumentOptions = {}) {
+const REGISTRY = new WeakMap<object, unknown>()
+
+/** One observer per SDK instance: calling this again on the same instance returns the existing observer (so a second
+ *  mount can never be a blind, empty copy) and applies any new options to it. */
+export function instrument(flagsmith: FlagsmithLike, initial: InstrumentOptions = {}): Instrument {
+  const existing = REGISTRY.get(flagsmith) as Instrument | undefined
+  if (existing) { existing.configure(initial); return existing }
+  const inst = create(flagsmith, initial)
+  REGISTRY.set(flagsmith, inst)
+  return inst
+}
+
+function create(flagsmith: FlagsmithLike, initial: InstrumentOptions) {
   const opts: InstrumentOptions = { ...initial }
   const limit = opts.limit ?? 500
   const now = opts.now ?? (() => Date.now())
@@ -112,8 +124,10 @@ export function instrument(flagsmith: FlagsmithLike, initial: InstrumentOptions 
   }
 
   const readFlags = (): FlagView[] => {
-    const all = flagsmith.getAllFlags?.() ?? {}
-    return Object.entries(all).map(([name, f]: [string, any]) => ({ name, enabled: !!f.enabled, value: f.value, variant: f.variant ?? null, experiment: f.experiment ? { id: f.experiment.id, name: f.experiment.name, inExperiment: !!f.experiment.inExperiment } : undefined }))
+    let all: Record<string, any> = {}
+    try { all = flagsmith.getAllFlags?.() ?? {} } catch { return [] }
+    if (!all || typeof all !== 'object') return []
+    return Object.entries(all).filter(([, f]) => f && typeof f === 'object').map(([name, f]: [string, any]) => ({ name, enabled: !!f.enabled, value: f.value, variant: f.variant ?? null, experiment: f.experiment ? { id: f.experiment.id, name: f.experiment.name, inExperiment: !!f.experiment.inExperiment } : undefined }))
   }
 
   return {
@@ -129,4 +143,4 @@ export function instrument(flagsmith: FlagsmithLike, initial: InstrumentOptions 
     dispose() { restoreConsole?.(); listeners.clear() },
   }
 }
-export type Instrument = ReturnType<typeof instrument>
+export type Instrument = ReturnType<typeof create>
