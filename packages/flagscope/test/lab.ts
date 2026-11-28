@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { createFlagsmithInstance } from '@flagsmith/flagsmith'
 import { instrument } from '../src'
 
-export const LAB_FILE = new URL('../../../infra/.secrets/lab.json', import.meta.url)
+export const LAB_FILE = process.env.FLAGSCOPE_LAB_FILE ?? join(homedir(), '.config/flagscope/lab.json')
 export const loadLab = () => (existsSync(LAB_FILE) ? JSON.parse(readFileSync(LAB_FILE, 'utf8')) : null)
 export const BASE = process.env.FLAGSMITH_URL ?? 'http://127.0.0.1:8000'
 

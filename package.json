@@ -2,12 +2,18 @@
   "name": "flagscope-monorepo",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "build": "npm run build -w flagscope",
     "test": "npm test -w flagscope",
     "typecheck": "npm run typecheck -w flagscope",
     "lab:up": "docker compose -f infra/docker-compose.yml up -d && node infra/bootstrap.mjs",
     "lab:down": "docker compose -f infra/docker-compose.yml down"
+  },
+  "devDependencies": {
+    "@flagsmith/cli": "2.0.0"
   }
 }

@@ -1,0 +1,80 @@
+// Shared helpers. Zero dependencies. Every Flagsmith call goes through the official CLI (`flagsmith`),
+// always with --json/--jq so only the fields we need enter the agent's context.
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+export const PROD_RE = /(^|[^a-z])(prod|production|live)([^a-z]|$)/i
+
+export function resolveBin() {
+  if (process.env.FLAGSMITH_BIN) return process.env.FLAGSMITH_BIN
+  for (const dir of [process.cwd(), resolve(process.cwd(), '..'), resolve(process.cwd(), '../..'), resolve(process.cwd(), '../../..')]) {
+    const p = join(dir, 'node_modules/.bin/flagsmith')
+    if (existsSync(p)) return p
+  }
+  return 'flagsmith' // on PATH
+}
+
+/** Redact anything that looks like a credential from text we might print. */
+export const redact = (s) => String(s).replace(/(Token|Api-Key|Bearer)\s+[A-Za-z0-9._-]{8,}/gi, '$1 [redacted]').replace(/\b(FLAGSMITH_API_KEY\w*=)\S+/g, '$1[redacted]')
+
+export function ctx(opts = {}) {
+  return {
+    bin: resolveBin(),
+    apiUrl: opts.apiUrl ?? process.env.FLAGSMITH_API_URL,
+    env: opts.env ?? process.env.FLAGSMITH_ENVIRONMENT,
+    project: opts.project ?? process.env.FLAGSMITH_PROJECT,
+  }
+}
+
+/** Run the Flagsmith CLI. Returns { ok, out } where out is parsed JSON when --json/--jq is used. Never throws. */
+export function cli(c, args, { json = true } = {}) {
+  const base = []
+  if (c.apiUrl) base.push('--api-url', c.apiUrl)
+  if (c.project) base.push('-p', String(c.project))
+  if (c.env) base.push('-e', c.env)
+  const argv = [...base, ...args, ...(json && !args.includes('--jq') ? ['--json'] : [])]
+  // The CLI can print "Error: ..." on stderr and still exit 0, so judge failure by both.
+  const r = spawnSync(c.bin, argv, { env: { ...process.env, FLAGSMITH_NO_INPUT: '1' }, encoding: 'utf8', timeout: 30_000 })
+  const err = (r.stderr ?? '').trim()
+  if (r.error || r.status !== 0 || /^Error:/m.test(err)) return { ok: false, error: redact(err || String(r.error ?? `exit ${r.status}`)).split('\n').slice(0, 3).join(' ') }
+  const text = (r.stdout ?? '').trim()
+  if (!json) return { ok: true, out: text }
+  try { return { ok: true, out: text ? JSON.parse(text) : null } } catch { return { ok: true, out: text } }
+}
+export const api = (c, path, jq) => cli(c, ['api', path, ...(jq ? ['--jq', jq] : [])])
+
+export const sha = (o) => createHash('sha256').update(JSON.stringify(o)).digest('hex').slice(0, 16)
+
+const SKIP = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage', '.flagsmith-doctor', '.turbo'])
+export function walk(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    if (SKIP.has(name)) continue
+    const p = join(dir, name), st = statSync(p)
+    if (st.isDirectory()) walk(p, out)
+    else if (/\.(m?[jt]sx?|vue|svelte)$/.test(name) && st.size < 400_000) out.push(p)
+  }
+  return out
+}
+
+/** Extract the balanced {...} object literal that starts at or after `from`. */
+export function objectLiteral(src, from) {
+  const start = src.indexOf('{', from)
+  if (start < 0) return null
+  let depth = 0
+  for (let i = start; i < src.length; i++) {
+    if (src[i] === '{') depth++
+    else if (src[i] === '}' && --depth === 0) return { start, end: i + 1, text: src.slice(start, i + 1) }
+  }
+  return null
+}
+export const lineOf = (src, idx) => src.slice(0, idx).split('\n').length
+
+export function lev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)])
+  for (let j = 1; j <= b.length; j++) d[0][j] = j
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+  return d[a.length][b.length]
+}
+export const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'))

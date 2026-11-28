@@ -3,10 +3,11 @@
 import { createServer } from 'node:http'
 import { existsSync, readFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
+import { homedir } from 'node:os'
 
 const PORT = Number(process.env.PORT ?? 5173)
 const FLAGSMITH = process.env.FLAGSMITH_URL ?? 'http://127.0.0.1:8000'
-const lab = JSON.parse(readFileSync(new URL('../../infra/.secrets/lab.json', import.meta.url), 'utf8'))
+const lab = JSON.parse(readFileSync(process.env.FLAGSCOPE_LAB_FILE ?? join(homedir(), '.config/flagscope/lab.json'), 'utf8'))
 const PUBLIC = new URL('./public/', import.meta.url).pathname
 const JOURNEY_FILE = new URL('./journeys/report.json', import.meta.url)
 

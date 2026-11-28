@@ -1,16 +1,19 @@
 // Idempotent seed for a fresh local Flagsmith (see infra/docker-compose.yml).
 // Creates: admin user, org, project, Development environment, Flagsmith-database warehouse,
 // flag `checkout_flow` (control "standard" / variant "one_click", variant NAME deliberately unset),
-// metric `purchase_completed`, and a started experiment. Writes infra/.secrets/lab.json (gitignored).
+// metric `purchase_completed`, and a started experiment. Writes ~/.config/flagscope/lab.json (outside the repo).
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 const BASE = process.env.FLAGSMITH_URL ?? 'http://127.0.0.1:8000'
 const API = `${BASE}/api/v1`
-const FILE = new URL('./.secrets/lab.json', import.meta.url)
-mkdirSync(new URL('./.secrets/', import.meta.url), { recursive: true })
+// Credentials live OUTSIDE the repository (override with FLAGSCOPE_LAB_FILE).
+const FILE = process.env.FLAGSCOPE_LAB_FILE ?? join(homedir(), '.config/flagscope/lab.json')
+mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 })
 const state = existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : {}
-const save = () => writeFileSync(FILE, JSON.stringify(state, null, 2), { mode: 0o600 })
+const save = () => { writeFileSync(FILE, JSON.stringify(state, null, 2), { mode: 0o600 }); chmodSync(FILE, 0o600) }
 
 const call = async (method, path, body, auth = true) => {
   const res = await fetch(`${API}${path}`, {
@@ -52,4 +55,4 @@ if (!state.experimentId) {
   save()
 }
 console.log(JSON.stringify({ baseUrl: BASE, envKey: state.envKey, eventsApiUrl: `${BASE}/api/`, flag: 'checkout_flow', experimentId: state.experimentId }, null, 2))
-console.log('Secrets (admin token) written to infra/.secrets/lab.json (gitignored, mode 600).')
+console.log(`Secrets (admin token) written to ${FILE} (outside the repo, mode 600).`)
