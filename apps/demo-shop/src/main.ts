@@ -1,9 +1,12 @@
 import flagsmith from '@flagsmith/flagsmith'
 import { mountFlagscope } from 'flagscope'
 
-interface Cfg { enableEvents: boolean; eventsApiUrl: string; useExperimentFlag: boolean; metricName: string; envKey: string; apiUrl: string; metricEvents: string[] }
+interface Cfg { plantedDefects: boolean; enableEvents: boolean; eventsApiUrl: string; useExperimentFlag: boolean; metricName: string; envKey: string; apiUrl: string; metricEvents: string[] }
 const params = new URLSearchParams(location.search)
-let identity = params.get('identity') ?? ''
+const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+const rawIdentity = params.get('identity') ?? ''
+// Identities come from the URL in this lab app, so accept only a strict charset.
+let identity = /^[A-Za-z0-9_-]{1,64}$/.test(rawIdentity) ? rawIdentity : ''
 let cfg: Cfg
 const app = document.getElementById('app')!
 let purchased = false
@@ -19,7 +22,7 @@ const scope = mountFlagscope(flagsmith as any, {
   applyFix: Object.fromEntries([
     ['exposure', 'Use getExperimentFlag'], ['variant-name', 'Name the variant in Flagsmith'], ['events-endpoint', 'Point eventsApiUrl at /api/'],
     ['events-delivery', 'Point eventsApiUrl at /api/'], ['metric-names', 'Rename the event to match the metric'], ['events-enabled', 'Enable events'],
-  ].map(([id, label]) => [id, { label: label!, run: async () => { const r = await fetch(`/lab/fix/${id}`, { method: 'POST' }); if (!r.ok) throw new Error(await r.text()) } }])),
+  ].map(([id, label]) => [id, { label: label!, run: async () => { const r = await fetch(`/lab/fix/${id}`, { method: 'POST', headers: { 'X-Lab': '1' } }); if (!r.ok) throw new Error(await r.text()) } }])),
 })
 ;(window as any).__flagscope = scope
 
@@ -39,10 +42,13 @@ function render() {
   // THE BUG LIVES HERE (lab): reading an experiment flag with getValue never records an exposure.
   const variant = cfg.useExperimentFlag ? (flagsmith as any).getExperimentFlag('checkout_flow')?.value : flagsmith.getValue('checkout_flow')
   const oneClick = variant === 'one_click'
+  const planted = cfg.plantedDefects && oneClick
+  // PLANTED DEFECT (lab): the one_click variant renders an icon-only button with no accessible name.
+  const label = planted ? '<span aria-hidden="true">→</span>' : oneClick ? 'Buy with 1 click' : 'Continue to payment'
   app.innerHTML = `<h1>Checkout</h1><div class="sub">Order #4821 · 2 items</div>
   <div class="grid"><div><div class="row"><span>Linen throw, oat</span><span>$84.00</span></div><div class="row"><span>Stoneware mug ×2</span><span>$36.00</span></div><div class="row total"><span>Total</span><span>$120.00</span></div></div>
-  <div><button class="pay ${oneClick ? 'oneclick' : ''}" id="pay" data-testid="pay" data-variant="${oneClick ? 'one_click' : 'standard'}">${oneClick ? 'Buy with 1 click' : 'Continue to payment'}</button><div class="ship">Free shipping over $100</div><div id="result"></div></div></div>
-  <div class="lab" data-testid="lab-note">identity ${identity} · variant shown: ${oneClick ? 'one_click' : 'standard'} · synthetic lab app</div>`
+  <div><button class="pay ${oneClick ? 'oneclick' : ''}" id="pay" data-testid="pay" data-variant="${oneClick ? 'one_click' : 'standard'}">${label}</button>${planted ? '<div class="promo" data-testid="promo">Free returns on your first order. Tap to learn more.</div>' : ''}<div class="ship">Free shipping over $100</div><div id="result"></div></div></div>
+  <div class="lab" data-testid="lab-note">identity ${esc(identity)} · variant shown: ${oneClick ? 'one_click' : 'standard'} · synthetic lab app</div>`
   document.getElementById('pay')!.addEventListener('click', async () => {
     if (purchased) return
     purchased = true
@@ -52,4 +58,5 @@ function render() {
   })
 }
 
-boot().catch((e) => { app.innerHTML = `<p class="sub">Failed to boot: ${String(e?.message ?? e)}</p>` })
+if (params.get('scope') === 'off') scope.destroy()
+boot().catch((e) => { app.innerHTML = `<p class="sub">Failed to boot: ${esc(e?.message ?? e)}</p>` })

@@ -20,7 +20,13 @@ h1{font:700 30px/1.1 Georgia,serif;margin:0 0 6px}
 .ship{margin-top:12px;font:13px system-ui;color:#7a7366}
 .done{margin-top:18px;padding:14px;border-radius:8px;background:#e7f0e9;color:#1f5d3b;font:600 15px system-ui}
 .lab{margin-top:26px;padding:8px 12px;border:1px dashed #b8ae98;border-radius:6px;font:12px ui-monospace,Menlo,monospace;color:#7a7366}
-@media (max-width:640px){.grid{grid-template-columns:1fr}}
+.promo{display:none}
+@media (max-width:640px){
+  .grid{grid-template-columns:1fr}
+  /* PLANTED DEFECT (lab, variant-specific): on phones the one_click button is pinned to the bottom, where a promo bar covers it. */
+  .pay.oneclick{position:fixed;left:16px;right:16px;bottom:16px;width:auto;z-index:10}
+  .promo{display:block;position:fixed;left:0;right:0;bottom:0;height:84px;z-index:20;background:#2a2a2a;color:#fff;font:13px system-ui;padding:14px 16px}
+}
 </style>
 </head>
 <body>

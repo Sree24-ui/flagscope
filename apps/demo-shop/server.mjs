@@ -12,6 +12,7 @@ const JOURNEY_FILE = new URL('./journeys/report.json', import.meta.url)
 
 const BROKEN = () => ({ enableEvents: true, eventsApiUrl: `${FLAGSMITH}/`, useExperimentFlag: false, metricName: 'purchase_complete' })
 let cfg = BROKEN()
+const PLANTED = process.env.PLANTED_DEFECTS !== '0' // lab defects the Journey Lab is expected to find
 // Pick demo identities by real bucketing: one served the variant, one served control.
 const pick = async (wantControl) => {
   for (let i = 1; i < 200; i++) {
@@ -47,10 +48,18 @@ const FIXES = {
 const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)) }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.map': 'application/json', '.css': 'text/css', '.png': 'image/png' }
 
+const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`])
 createServer(async (req, res) => {
+  // This server can change Flagsmith settings with the admin token, so it only answers its own origin:
+  // reject unknown Host headers (DNS rebinding) and require a same-origin, custom-header POST (CSRF).
+  if (!ALLOWED_HOSTS.has(req.headers.host ?? '')) return send(res, 403, { error: 'bad host' })
   const url = new URL(req.url, `http://${req.headers.host}`)
+  if (req.method === 'POST') {
+    const origin = req.headers.origin
+    if ((origin && origin !== `http://${req.headers.host}`) || req.headers['x-lab'] !== '1') return send(res, 403, { error: 'forbidden' })
+  }
   try {
-    if (url.pathname === '/lab/config') return send(res, 200, { ...cfg, identities, envKey: lab.envKey, apiUrl: `${FLAGSMITH}/api/v1/`, flagsmithUrl: FLAGSMITH, metricEvents: await metricEvents() })
+    if (url.pathname === '/lab/config') return send(res, 200, { ...cfg, plantedDefects: PLANTED, identities, envKey: lab.envKey, apiUrl: `${FLAGSMITH}/api/v1/`, flagsmithUrl: FLAGSMITH, metricEvents: await metricEvents() })
     if (url.pathname === '/lab/server-evidence') {
       const wh = (await admin('GET', `/environments/${lab.envKey}/warehouse-connections/`)).json
       const events = wh[0] ? (await admin('GET', `/environments/${lab.envKey}/warehouse-connections/${wh[0].id}/events/`)).json.events : []
@@ -63,6 +72,7 @@ createServer(async (req, res) => {
     if (url.pathname === '/lab/reset' && req.method === 'POST') { cfg = BROKEN(); await setVariantKey(null); return send(res, 200, { ok: true }) }
     if (url.pathname === '/lab/journeys') return existsSync(JOURNEY_FILE) ? send(res, 200, readFileSync(JOURNEY_FILE, 'utf8')) : send(res, 404, { error: 'no report yet' })
     if (url.pathname === '/favicon.ico') return send(res, 204, '')
+    if (url.pathname.startsWith('/journeys/shots/')) { const f = new URL('.' + url.pathname, import.meta.url); return existsSync(f) ? send(res, 200, readFileSync(f), MIME[extname(f.pathname)] ?? 'application/octet-stream') : send(res, 404, 'nf', 'text/plain') }
     const rel = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^(\.\.[/\\])+/, '')
     const file = join(PUBLIC, rel)
     if (!file.startsWith(PUBLIC) || !existsSync(file)) return send(res, 404, 'not found', 'text/plain')
