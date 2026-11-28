@@ -18,7 +18,7 @@ An [Agent Skill](https://agentskills.io) that takes a coding agent through a who
 
 ## CLI usage
 
-Every Flagsmith read uses `--jq` so only needed fields enter the context: `api .../experiments/ --jq '[...{id,name,status,flag}]'`, `feature variant list <flag> --jq '[.[]|{id,value,weight,key}]'`, `evaluate --identity <id> --jq ...`. Authentication is left to the CLI (`flagsmith login`, or a host-scoped Master API key for self-hosted); the skill never sees a key.
+Every Flagsmith read uses `--jq` so only needed fields enter the context: `api .../experiments/ --jq '[...{id,name,status,flag}]'`, `feature variant list <flag> --jq '[.[]|{id,value,weight,key}]'`, `evaluate --identity <id> --json` (filtered in code). Authentication is left to the CLI (`flagsmith login`, or a host-scoped Master API key for self-hosted); the skill never sees a key.
 
 Finding made while building it: `flagsmith feature variant update --key` sends `PATCH`, which returns HTTP 500 on Flagsmith 2.295.2 (upstream bug). The skill uses the same CLI's `api` command with `PUT` instead (see `references/cli-notes.md`).
 

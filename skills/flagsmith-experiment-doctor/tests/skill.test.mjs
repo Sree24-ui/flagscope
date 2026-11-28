@@ -123,6 +123,10 @@ test('approved apply fixes Flagsmith (via the CLI) and the code, then verify pro
   const v = run('verify.mjs', ['--env', LAB.envKey, '--plan', join(repo, '.flagsmith-doctor/plan.json'), '--repo', repo], ENV, repo)
   assert.equal(v.json.status, 'verified', v.raw)
   assert.ok(v.json.notProven.length > 0, 'verify must state what it cannot prove')
+  const ev = run('verify.mjs', ['--env', LAB.envKey, '--plan', join(repo, '.flagsmith-doctor/plan.json'), '--repo', repo, '--identity', 'shopper_b001'], ENV, repo)
+  assert.equal(ev.json.evaluate[0].flag, 'checkout_flow'); assert.equal(ev.json.evaluate[0].value, 'one_click', 'evaluate shows what the SDK resolves for the identity')
+  const bad = run('verify.mjs', ['--env', LAB.envKey, '--plan', join(repo, '.flagsmith-doctor/plan.json'), '--repo', repo, '--identity', '"; drop'], ENV, repo)
+  assert.equal(bad.json.evaluate.ok, false)
   assert.match(readFileSync(join(repo, '.flagsmith-doctor/audit.jsonl'), 'utf8'), /"event":"applied"/)
 })
 

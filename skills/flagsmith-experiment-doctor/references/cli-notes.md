@@ -9,7 +9,7 @@ flagsmith api api/v1/environments/<sdk-key>/experiments/ --jq '[(.results//.)[]|
 flagsmith api api/v1/environments/<sdk-key>/experiment-metrics/ --jq '[(.results//.)[]|.definition.event]'
 flagsmith api api/v1/environments/<sdk-key>/warehouse-connections/ --jq '[.[]|{id,status}]'
 flagsmith -p <project> -e <sdk-key> feature variant list <flag> --jq '[.[]|{id,value,weight,key}]'
-flagsmith -p <project> -e <sdk-key> evaluate --identity <id> --jq '[.[]|{flag:.feature.name,value:.feature_state_value,variant:.variant}]'
+flagsmith -p <project> -e <sdk-key> evaluate --identity <id> --json   # {flags:{<name>:{name,enabled,value,reason}}}; no variant name field, so filter in code, never inside a jq string built from data
 ```
 
 ## Authentication
