@@ -2,7 +2,7 @@
 // always with --json/--jq so only the fields we need enter the agent's context.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync, writeSync, fchmodSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync, writeSync, fchmodSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative, resolve } from 'node:path'
 
@@ -170,9 +170,14 @@ export function safeWrite(root, name, data, { append = false } = {}) {
   } else mkdirSync(dir, { mode: 0o755 })
   const file = join(dir, name)
   if (existsSync(file) && lstatSync(file).isSymbolicLink()) throw new Error(`${name} is a symlink; refusing to write`)
-  const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | (append ? constants.O_APPEND : constants.O_TRUNC), 0o644)
+  // Open WITHOUT O_TRUNC: check the opened descriptor first (regular file, single link, ours), truncate only afterwards.
+  const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | (append ? constants.O_APPEND : 0), 0o644)
   try {
-    if (fstatSync(fd).nlink > 1) throw new Error(`${name} has multiple hard links; refusing to write`)
+    const st = fstatSync(fd)
+    if (!st.isFile()) throw new Error(`${name} is not a regular file; refusing to write`)
+    if (st.nlink > 1) throw new Error(`${name} has multiple hard links; refusing to write`)
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) throw new Error(`${name} is owned by another user; refusing to write`)
+    if (!append) ftruncateSync(fd, 0)
     writeSync(fd, data)
   } finally { closeSync(fd) }
   return file

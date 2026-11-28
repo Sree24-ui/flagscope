@@ -1,0 +1,230 @@
+[
+  {
+    "area": "overlay",
+    "name": "exactly one host on load",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "overlay",
+    "name": "second mount does not create a second host",
+    "ok": true,
+    "detail": "hosts=1"
+  },
+  {
+    "area": "overlay",
+    "name": "destroy removes the host",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "overlay",
+    "name": "no page errors during mount/destroy",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "overlay",
+    "name": "panel survives hostile global CSS (display/position/all:unset)",
+    "ok": true,
+    "detail": "{\"w\":440,\"fs\":\"14px\",\"vis\":\"flex\",\"tt\":\"none\",\"ls\":\"normal\"}"
+  },
+  {
+    "area": "overlay",
+    "name": "inherited host styles (text-transform, letter-spacing, font-size) do not leak in",
+    "ok": true,
+    "detail": "before=14px after=14px tt=none ls=normal"
+  },
+  {
+    "area": "a11y",
+    "name": "opening with Enter moves focus into the panel",
+    "ok": true,
+    "detail": "{\"open\":true,\"active\":\"tab\",\"hostActive\":\"DIV\"}"
+  },
+  {
+    "area": "a11y",
+    "name": "Escape closes the panel",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "a11y",
+    "name": "closing returns focus to the launcher",
+    "ok": true,
+    "detail": "active=open"
+  },
+  {
+    "area": "a11y",
+    "name": "ArrowRight moves between tabs (tablist keyboard pattern)",
+    "ok": true,
+    "detail": "selected=journeys"
+  },
+  {
+    "area": "a11y",
+    "name": "tabs are wired to a labelled tabpanel; the panel is a labelled landmark",
+    "ok": true,
+    "detail": "{\"panel\":true,\"labelled\":true,\"controls\":true,\"live\":true,\"landmark\":\"Flagscope\"}"
+  },
+  {
+    "area": "a11y",
+    "name": "status changes are announced (aria-live region)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "a11y",
+    "name": "axe-core: doctor tab has no violations",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "a11y",
+    "name": "axe-core: flags tab has no violations",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "a11y",
+    "name": "axe-core: experiments tab has no violations",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "a11y",
+    "name": "axe-core: events tab has no violations",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "a11y",
+    "name": "axe-core: journeys tab has no violations",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "area": "responsive",
+    "name": "1440px: no page overflow, panel inside viewport",
+    "ok": true,
+    "detail": "{\"docOverflow\":0,\"panelRight\":1440,\"panelLeft\":1000,\"vw\":1440,\"under24\":0,\"under44\":8,\"bodyOverflowX\":0}"
+  },
+  {
+    "area": "responsive",
+    "name": "1440px: no horizontal scroll inside the panel",
+    "ok": true,
+    "detail": "overflow=0"
+  },
+  {
+    "area": "a11y",
+    "name": "1440px: every control is at least 24x24 CSS px (WCAG 2.2 AA 2.5.8)",
+    "ok": true,
+    "detail": "0 below 24px, 8 below 44px"
+  },
+  {
+    "area": "responsive",
+    "name": "1280px: no page overflow, panel inside viewport",
+    "ok": true,
+    "detail": "{\"docOverflow\":0,\"panelRight\":1280,\"panelLeft\":840,\"vw\":1280,\"under24\":0,\"under44\":8,\"bodyOverflowX\":0}"
+  },
+  {
+    "area": "responsive",
+    "name": "1280px: no horizontal scroll inside the panel",
+    "ok": true,
+    "detail": "overflow=0"
+  },
+  {
+    "area": "a11y",
+    "name": "1280px: every control is at least 24x24 CSS px (WCAG 2.2 AA 2.5.8)",
+    "ok": true,
+    "detail": "0 below 24px, 8 below 44px"
+  },
+  {
+    "area": "responsive",
+    "name": "1024px: no page overflow, panel inside viewport",
+    "ok": true,
+    "detail": "{\"docOverflow\":0,\"panelRight\":1024,\"panelLeft\":584,\"vw\":1024,\"under24\":0,\"under44\":8,\"bodyOverflowX\":0}"
+  },
+  {
+    "area": "responsive",
+    "name": "1024px: no horizontal scroll inside the panel",
+    "ok": true,
+    "detail": "overflow=0"
+  },
+  {
+    "area": "a11y",
+    "name": "1024px: every control is at least 24x24 CSS px (WCAG 2.2 AA 2.5.8)",
+    "ok": true,
+    "detail": "0 below 24px, 8 below 44px"
+  },
+  {
+    "area": "responsive",
+    "name": "768px: no page overflow, panel inside viewport",
+    "ok": true,
+    "detail": "{\"docOverflow\":0,\"panelRight\":768,\"panelLeft\":328,\"vw\":768,\"under24\":0,\"under44\":8,\"bodyOverflowX\":0}"
+  },
+  {
+    "area": "responsive",
+    "name": "768px: no horizontal scroll inside the panel",
+    "ok": true,
+    "detail": "overflow=0"
+  },
+  {
+    "area": "a11y",
+    "name": "768px: every control is at least 24x24 CSS px (WCAG 2.2 AA 2.5.8)",
+    "ok": true,
+    "detail": "0 below 24px, 8 below 44px"
+  },
+  {
+    "area": "responsive",
+    "name": "390px: no page overflow, panel inside viewport",
+    "ok": true,
+    "detail": "{\"docOverflow\":0,\"panelRight\":390,\"panelLeft\":0,\"vw\":390,\"under24\":0,\"under44\":8,\"bodyOverflowX\":0}"
+  },
+  {
+    "area": "responsive",
+    "name": "390px: no horizontal scroll inside the panel",
+    "ok": true,
+    "detail": "overflow=0"
+  },
+  {
+    "area": "a11y",
+    "name": "390px: every control is at least 24x24 CSS px (WCAG 2.2 AA 2.5.8)",
+    "ok": true,
+    "detail": "0 below 24px, 8 below 44px"
+  },
+  {
+    "area": "responsive",
+    "name": "375px: no page overflow, panel inside viewport",
+    "ok": true,
+    "detail": "{\"docOverflow\":0,\"panelRight\":375,\"panelLeft\":0,\"vw\":375,\"under24\":0,\"under44\":8,\"bodyOverflowX\":0}"
+  },
+  {
+    "area": "responsive",
+    "name": "375px: no horizontal scroll inside the panel",
+    "ok": true,
+    "detail": "overflow=0"
+  },
+  {
+    "area": "a11y",
+    "name": "375px: every control is at least 24x24 CSS px (WCAG 2.2 AA 2.5.8)",
+    "ok": true,
+    "detail": "0 below 24px, 8 below 44px"
+  },
+  {
+    "area": "a11y",
+    "name": "prefers-reduced-motion: no running animations",
+    "ok": true,
+    "detail": "running=0"
+  },
+  {
+    "area": "perf",
+    "name": "150 open/close cycles: one host, DOM does not grow",
+    "ok": true,
+    "detail": "{\"m0\":{\"heap\":2587546,\"nodes\":33},\"m1\":{\"heap\":4677457,\"nodes\":33,\"hosts\":1}}"
+  },
+  {
+    "area": "perf",
+    "name": "150 open/close cycles: JS heap growth < 5 MB",
+    "ok": true,
+    "detail": "2.09 MB"
+  }
+]

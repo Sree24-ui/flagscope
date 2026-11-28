@@ -66,7 +66,8 @@ createServer(async (req, res) => {
   try {
     if (url.pathname === '/lab/config') return send(res, 200, { ...cfg, plantedDefects: PLANTED, identities, envKey: lab.envKey, apiUrl: `${FLAGSMITH}/api/v1/`, flagsmithUrl: FLAGSMITH, metricEvents: await metricEvents() })
     if (url.pathname === '/lab/server-evidence') {
-      const wh = (await admin('GET', `/environments/${lab.envKey}/warehouse-connections/`)).json
+      const whr = await admin('GET', `/environments/${lab.envKey}/warehouse-connections/`); if (whr.status !== 200 || !Array.isArray(whr.json)) return send(res, 502, { error: 'warehouse lookup failed' })
+      const wh = whr.json
       const events = wh[0] ? (await admin('GET', `/environments/${lab.envKey}/warehouse-connections/${wh[0].id}/events/`)).json.events : []
       return send(res, 200, { warehouseConnected: wh[0]?.status === 'connected', lastEventAt: wh[0]?.last_event_received_at ? Date.parse(wh[0].last_event_received_at) : undefined, storedEventNames: events, metricEvents: await metricEvents() })
     }

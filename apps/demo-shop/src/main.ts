@@ -20,15 +20,17 @@ const scope = mountFlagscope(flagsmith as any, {
   sdkVersion: '12.6.0', startOpen: params.get('scope') !== '0',
   // Recheck replays the user flow (page load + one purchase) so every stage gets fresh evidence.
   rerun: async () => { purchased = false; await boot(); document.getElementById('pay')?.click(); await new Promise((r) => setTimeout(r, 1500)) },
-  serverEvidence: async () => (await fetch('/lab/server-evidence')).json(),
+  serverEvidence: async () => { const r = await fetch('/lab/server-evidence'); if (!r.ok) throw new Error(`lab server answered ${r.status}`); return r.json() },
   journeys: async () => { const r = await fetch('/lab/journeys'); return r.ok ? r.json() : undefined },
+  // Lab only: these buttons change this lab app's settings (and, for the variant name, the lab Flagsmith). They simulate what a developer would edit in code.
   applyFix: Object.fromEntries([
-    ['exposure', 'Use getExperimentFlag'], ['variant-name', 'Name the variant in Flagsmith'], ['events-endpoint', 'Point eventsApiUrl at /api/'],
-    ['events-delivery', 'Point eventsApiUrl at /api/'], ['metric-names', 'Rename the event to match the metric'], ['events-enabled', 'Enable events'],
-  ].map(([id, label]) => [id, { label: label!, run: async () => { const r = await fetch(`/lab/fix/${id}`, { method: 'POST', headers: { 'X-Lab': '1' } }); if (!r.ok) throw new Error(await r.text()) } }])),
+    ['exposure', 'Simulate fix: use getExperimentFlag'], ['variant-name', 'Simulate fix: name the variant in Flagsmith'], ['events-endpoint', 'Simulate fix: eventsApiUrl ends in /api/'],
+    ['events-delivery', 'Simulate fix: eventsApiUrl ends in /api/'], ['metric-names', 'Simulate fix: match the metric name'],
+  ].map(([id, label]) => [id, { label: label!, run: async () => { const r = await fetch(`/lab/fix/${id}`, { method: 'POST', headers: { 'X-Lab': '1' } }); if (!r.ok) throw new Error(`lab server answered ${r.status}`) } }])),
 })
 ;(window as any).__flagscope = scope
 ;(window as any).__mountFlagscope = mountFlagscope // lab/QA only
+;(window as any).__flagsmith = flagsmith // lab/QA only
 
 async function boot() {
   cfg = await getCfg()

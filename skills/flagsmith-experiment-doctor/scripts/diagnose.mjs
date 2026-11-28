@@ -64,9 +64,12 @@ export function diagnose({ env, project, apiUrl, repo = '.' }) {
   // Naming a variant is a PROJECT-wide change (options belong to the feature), so look at every environment of the project.
   const envs = apiAll(c, `/api/v1/environments/?project=${projectId}`, '{name}')
   const envNames = envs.ok ? envs.items.map((e) => String(e?.name ?? '')) : []
-  if (!envs.ok || !envs.complete) incomplete('could not list all environments of the project; production protection is limited to the named one')
+  // Fail closed: if we cannot see every environment of the project, we cannot rule out that one is production.
+  const envsUnknown = !envs.ok || !envs.complete
+  if (envsUnknown) incomplete('could not list all environments of the project; treated as production-affecting (fail closed)')
   const productionEnvironments = [...new Set([environment, ...envNames])].filter(isProductionName)
-  const isProduction = productionEnvironments.length > 0
+  const isProduction = productionEnvironments.length > 0 || envsUnknown
+  if (envsUnknown && !productionEnvironments.length) productionEnvironments.push('(unknown: environment list unavailable)')
 
   for (const flag of expFlags) {
     checked.push(`variant-key:${flag}`)

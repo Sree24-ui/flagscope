@@ -4,15 +4,16 @@ import type { Finding, ServerEvidence, Snapshot, Status } from '../types'
 import { STYLES } from './styles'
 
 export interface JourneyCell { persona: string; variant: string; assignment: 'natural' | 'forced'; status: 'pass' | 'fail'; ms: number; reason?: string; reproduce?: string; screenshot?: string; steps?: { name: string; ok: boolean; ms: number }[] }
-export interface JourneyReport { generatedAt: string; synthetic: true; cells: JourneyCell[]; note?: string }
+export interface JourneyReport { generatedAt: string; synthetic: true; cells: JourneyCell[]; note?: string; eventsSent?: boolean; plantedDefects?: boolean }
 
 export interface OverlayOptions {
-  /** Called by the Recheck button: re-exercise the code path (e.g. re-render the page) after the instrument was reset. */
+  /** Makes the Recheck button available: re-exercise the code path (e.g. re-render the page) after Flagscope forgot what it observed. Without it, Doctor offers a non-destructive Refresh. */
   rerun?: () => Promise<void> | void
-  /** Lab-only. When present, a failing check with a matching entry gets an "Apply fix" button that performs the real fix. */
+  /** Lab/dev only. A failing check with a matching entry gets a button that runs `run`. Label it honestly (e.g. "Simulate fix (lab)"). */
   applyFix?: Record<string, { label: string; run: () => Promise<void> }>
-  /** Optional admin-API evidence (warehouse). Never fetched from the browser by Flagscope itself. */
+  /** Optional admin-API evidence (warehouse). Never fetched by Flagscope itself; supply it from a server you control. */
   serverEvidence?: () => Promise<ServerEvidence | undefined>
+  /** Provide a Playwright journey report to get a Journeys tab. */
   journeys?: () => Promise<JourneyReport | undefined>
   startOpen?: boolean
 }
@@ -20,126 +21,188 @@ export interface OverlayOptions {
 type Tab = 'flags' | 'experiments' | 'events' | 'doctor' | 'journeys'
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 const md = (t: string) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>')
-const ICON: Record<string, string> = {
-  fail: '<svg class="i st" viewBox="0 0 24 24" style="color:var(--fail)"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>',
-  warn: '<svg class="i st" viewBox="0 0 24 24" style="color:var(--warn)"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.5v.01"/></svg>',
-  pass: '<svg class="i st" viewBox="0 0 24 24" style="color:var(--ok)"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/></svg>',
-  unknown: '<svg class="i st" viewBox="0 0 24 24" style="color:var(--mute)"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/><path d="M12 8v5M12 16.5v.01"/></svg>',
-  close: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  expand: '<svg class="i" viewBox="0 0 24 24"><path d="M9 4H4v5M15 20h5v-5M4 4l6 6M20 20l-6-6"/></svg>',
+const withTimeout = <T,>(p: Promise<T>, ms: number, what: string) => new Promise<T>((res, rej) => { const t = setTimeout(() => rej(new Error(`${what} did not finish within ${Math.round(ms / 1000)} s`)), ms); p.then((v) => { clearTimeout(t); res(v) }, (e) => { clearTimeout(t); rej(e) }) })
+
+const I = (d: string, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`
+const ST: Record<Status, string> = {
+  fail: `<svg class="i st" viewBox="0 0 24 24" style="color:var(--fail)" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>`,
+  warn: `<svg class="i st" viewBox="0 0 24 24" style="color:var(--warn)" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.01"/></svg>`,
+  pass: `<svg class="i st" viewBox="0 0 24 24" style="color:var(--ok)" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/></svg>`,
+  unknown: `<svg class="i st" viewBox="0 0 24 24" style="color:var(--mute)" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/><path d="M12 8v5M12 16.5v.01"/></svg>`,
 }
-const BADGE: Record<Status, [string, string]> = { fail: ['b-fail', 'Failing'], warn: ['b-warn', 'Warning'], pass: ['b-ok', 'No problem observed'], unknown: ['b-none', 'Not observable yet'] }
+const STL: Record<Status, string> = { fail: 'Failing', warn: 'Warning', pass: 'No problem observed', unknown: 'Not observable yet' }
+const MARK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M14 8l4 4M18 8l-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".0"/><circle cx="13" cy="12" r="2.2" fill="currentColor"/><path d="M17 12h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 4"/></svg>`
 const PIPE: [string, string][] = [['Init', 'events-enabled'], ['Identity', 'identity'], ['Exposure', 'exposure'], ['Variant', 'variant-name'], ['Endpoint', 'events-endpoint'], ['Delivery', 'events-delivery'], ['Stored', 'warehouse'], ['Metric', 'metric-names']]
 const COLOR: Record<Status, string> = { fail: 'var(--fail)', warn: 'var(--warn)', pass: 'var(--ok)', unknown: 'var(--mute)' }
-const ago = (now: number, at: number) => `${Math.max(0, Math.round((now - at) / 1000))}s ago`
+const ago = (now: number, at: number) => { const s = Math.max(0, Math.round((now - at) / 1000)); return s < 90 ? `${s}s ago` : `${Math.round(s / 60)}m ago` }
 
 export function mountOverlay(inst: Instrument, opts: OverlayOptions = {}) {
   const host = document.createElement('div')
   host.setAttribute('data-flagscope', '')
   const root = host.attachShadow({ mode: 'open' })
-  document.body.appendChild(host)
-  let open = !!opts.startOpen, wide = false, tab: Tab = 'doctor', openCheck: string | null = null, busy: string | null = null
-  let server: ServerEvidence | undefined
-  let report: JourneyReport | undefined
-  let pulseKey = ''
+  let open = !!opts.startOpen, wide = false, tab: Tab = 'doctor'
+  const expanded = new Set<string>()
+  let busy: string | null = null
+  const errors = new Map<string, string>()
+  let server: ServerEvidence | undefined, report: JourneyReport | undefined, extrasNote = '', loadingExtras = false
+  let animatedKey = '', announced = '', scheduled = 0, destroyed = false
+  const tabs = (): [Tab, string][] => [['flags', 'Flags'], ['experiments', 'Experiments'], ['events', 'Events'], ['doctor', 'Doctor'], ...(opts.journeys ? [['journeys', 'Journeys'] as [Tab, string]] : [])]
+
+  root.innerHTML = `<style>${STYLES}</style><button class="launch" data-act="open" aria-label="Open Flagscope">${MARK}<span>Flagscope</span><span class="n" data-slot="lcount"></span></button><aside class="fs" aria-label="Flagscope" hidden>
+    <div class="head"><span class="brand">${MARK}Flagscope</span><span class="meta" data-slot="meta"></span><span class="sp"></span><button class="ibtn" data-act="wide" aria-label="Toggle full-width view" aria-pressed="false">${I('<path d="M9 4H4v5M15 20h5v-5M4 4l6 6M20 20l-6-6"/>')}</button><button class="ibtn" data-act="close" aria-label="Close Flagscope">${I('<path d="M6 6l12 12M18 6L6 18"/>')}</button></div>
+    <div class="tabs" role="tablist" aria-label="Flagscope sections" data-slot="tabs"></div>
+    <div class="body" role="tabpanel" tabindex="0" data-slot="body"></div>
+    <div class="foot" data-slot="foot"></div><div class="sr" role="status" aria-live="polite" data-slot="live"></div></aside>`
+  const $ = (s: string) => root.querySelector(`[data-slot=${s}]`) as HTMLElement
+  const panel = root.querySelector('.fs') as HTMLElement, launcher = root.querySelector('.launch') as HTMLElement
 
   const snap = (): Snapshot => ({ ...inst.snapshot(), server })
-  const findings = () => diagnose(snap())
+  const countOf = (fs: Finding[]) => { const t = summarise(fs); return { t, badge: t.fail ? { c: 'fail', v: String(t.fail) } : t.warn ? { c: 'warn', v: String(t.warn) } : !t.unknown ? { c: 'ok', v: '✓' } : { c: '', v: '' } } }
 
-  function pipelineSVG(fs: Finding[]) {
-    const st = (id: string) => fs.find((f) => f.id === id)?.status ?? 'unknown'
-    const W = 440, y = 38, step = (W - 40) / (PIPE.length - 1)
-    const firstBad = PIPE.findIndex(([, id]) => st(id) === 'fail')
-    const stop = firstBad === -1 ? PIPE.length - 1 : firstBad
-    const x = (i: number) => 20 + i * step
-    const len = Math.round(x(stop) - x(0))
-    const nodes = PIPE.map(([label, id], i) => { const s = st(id); const bad = s === 'fail'; return `<g><circle cx="${x(i)}" cy="${y}" r="7" fill="${s === 'unknown' ? 'var(--panel)' : COLOR[s]}" stroke="${COLOR[s]}" stroke-width="2" ${s === 'unknown' ? 'stroke-dasharray="3 3"' : ''}/><text x="${x(i)}" y="${y + 26}" text-anchor="middle" class="${bad ? 'lbl-bad' : 'lbl-ok'}">${label}</text></g>` }).join('')
-    const key = fs.map((f) => f.id + f.status).join()
-    const anim = key !== pulseKey ? 'pulse' : ''
-    pulseKey = key
-    return `<svg viewBox="0 0 ${W} 84" role="img" aria-label="Pipeline: ${firstBad === -1 ? 'no failing stage observed' : 'stops at ' + PIPE[firstBad]![0]}"><line x1="${x(0)}" y1="${y}" x2="${x(PIPE.length - 1)}" y2="${y}" stroke="var(--line)" stroke-width="2"/><line class="${anim}" style="--len:${len}" x1="${x(0)}" y1="${y}" x2="${x(stop)}" y2="${y}" stroke="${firstBad === -1 ? 'var(--ok)' : 'var(--fail)'}" stroke-width="2.5" stroke-linecap="round"/>${nodes}</svg>`
+  // ---- views ----
+  function pipelineSVG(fs: Finding[], fresh: boolean) {
+    const st = (id: string): Status => fs.find((f) => f.id === id)?.status ?? 'unknown'
+    const W = 400, y = 28, x = (i: number) => 16 + (i * (W - 32)) / (PIPE.length - 1)
+    const firstBad = PIPE.findIndex(([, id]) => st(id) !== 'pass')
+    const endOk = firstBad === -1 ? PIPE.length - 1 : Math.max(0, firstBad - 1)
+    const okLen = Math.round(x(endOk) - x(0))
+    const brk = firstBad > 0 && st(PIPE[firstBad]![1]) === 'fail' ? `<path d="M${x(firstBad) - 22} ${y - 6}l6 12M${x(firstBad) - 16} ${y - 6}l-6 12" stroke="var(--fail)" stroke-width="2" stroke-linecap="round"/>` : ''
+    const rest = firstBad === -1 ? '' : `<line x1="${x(endOk)}" y1="${y}" x2="${x(PIPE.length - 1)}" y2="${y}" stroke="var(--line-strong)" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/>`
+    const nodes = PIPE.map(([label, id], i) => { const s = st(id); return `<g><circle cx="${x(i)}" cy="${y}" r="6" fill="${s === 'unknown' ? 'var(--bg)' : COLOR[s]}" stroke="${COLOR[s]}" stroke-width="2" ${s === 'unknown' ? 'stroke-dasharray="3 3"' : ''}/><text x="${x(i)}" y="${y + 24}" text-anchor="middle" class="${s === 'fail' ? 'bad' : 'good'}">${label}</text></g>` }).join('')
+    const label = firstBad === -1 ? 'every stage shows no problem' : `the signal is confirmed up to ${PIPE[endOk]![0]}, then stops at ${PIPE[firstBad]![0]} (${STL[st(PIPE[firstBad]![1])].toLowerCase()})`
+    return `<svg viewBox="0 0 ${W} 64" role="img" aria-label="Pipeline: ${esc(label)}">${rest}<line x1="${x(0)}" y1="${y}" x2="${x(PIPE.length - 1)}" y2="${y}" stroke="var(--line)" stroke-width="2" ${firstBad === -1 ? 'opacity="0"' : ''}/><line class="${fresh && !matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'pulse' : ''}" style="--len:${okLen}" x1="${x(0)}" y1="${y}" x2="${x(endOk)}" y2="${y}" stroke="var(--ok)" stroke-width="2.5" stroke-linecap="round"/>${brk}${nodes}</svg>`
+  }
+  const verdictOf = (fs: Finding[]) => {
+    const { fail, warn, pass, unknown } = summarise(fs)
+    if (fail) return { cls: 'fail', html: `<span class="k">${fail} problem${fail > 1 ? 's' : ''}</span> found that can keep this experiment from recording clean data`, text: `${fail} problems found` }
+    if (warn) return { cls: '', html: `No failures, <span class="w">${warn} warning${warn > 1 ? 's' : ''}</span> to look at`, text: `${warn} warnings` }
+    if (unknown) return { cls: '', html: `No problem observed in ${pass} of ${fs.length} checks. ${unknown} ${unknown > 1 ? 'have' : 'has'} no evidence yet`, text: `${pass} of ${fs.length} checks without problems, ${unknown} not observable yet` }
+    return { cls: '', html: `<span class="g">No problem observed</span> in all ${fs.length} checks`, text: 'No problem observed in all checks' }
   }
 
-  function viewDoctor(): string {
-    const fs = findings(), t = summarise(fs)
-    const verdict = t.fail ? `<p class="verdict"><em>${t.fail} problem${t.fail > 1 ? 's' : ''}</em> would keep this experiment from recording clean data.</p>` : t.pass && !t.warn ? `<p class="verdict good">No problem <em>observed</em> in this session.</p>` : `<p class="verdict">Nothing failing yet; ${t.unknown} check${t.unknown === 1 ? '' : 's'} still have no evidence.</p>`
+  function viewDoctor(fs: Finding[], visible: boolean): string {
+    const v = verdictOf(fs), key = fs.map((f) => f.id + f.status).join()
+    const fresh = visible && key !== animatedKey; if (visible) animatedKey = key
+    const stop = PIPE.find(([, id]) => fs.find((f) => f.id === id)?.status === 'fail')?.[0]
     const items = fs.map((f) => {
-      const [bc, bl] = BADGE[f.status]
-      const fixBtn = f.status === 'fail' && opts.applyFix?.[f.id] ? `<button class="btn pri" data-act="fix" data-id="${f.id}" ${busy ? 'disabled' : ''}>${busy === f.id ? '<span class="spin"></span>' : ''}${esc(opts.applyFix[f.id]!.label)}</button>` : ''
-      return `<li class="check ${openCheck === f.id ? 'open' : ''}"><button class="hd" data-act="toggle" data-id="${f.id}" aria-expanded="${openCheck === f.id}">${ICON[f.status]}<span><span class="ttl">${esc(f.title)}: ${md(f.what)}</span>${f.evidence[0] ? `<span class="ev" style="display:block">${esc(f.evidence[0])}</span>` : ''}</span><span class="badge ${bc}">${bl}</span></button>
-      <div class="detail"><dl><dt>Why it matters</dt><dd>${md(f.why)}</dd><dt>Where</dt><dd>${md(f.where)}</dd><dt>Evidence</dt><dd>${f.evidence.length ? f.evidence.map((e) => `<div class="mono">${esc(e)}</div>`).join('') : '<span class="note">None yet. Flagscope will not guess.</span>'}</dd><dt>Reproduce</dt><dd>${md(f.repro)}</dd><dt>Fix</dt><dd>${md(f.fix)}</dd></dl><div class="actions">${fixBtn}</div></div></li>`
+      const fix = f.status === 'fail' ? opts.applyFix?.[f.id] : undefined
+      const err = errors.get(f.id)
+      const isOpen = expanded.has(f.id)
+      return `<li class="check"><button class="hd" data-act="toggle" data-id="${esc(f.id)}" aria-expanded="${isOpen}" aria-controls="d-${esc(f.id)}">${ST[f.status]}<span><span class="ttl">${esc(f.title)}<span> · ${md(f.what)}</span></span>${f.evidence[0] ? `<span class="ev">${esc(f.evidence[0])}</span>` : ''}<span class="sr">${STL[f.status]}</span></span>${I('<path d="M9 6l6 6-6 6"/>', 'i chev')}</button>
+      <div class="detail" id="d-${esc(f.id)}" ${isOpen ? '' : 'hidden'}><dl><dt>Status</dt><dd>${STL[f.status]}</dd><dt>Why it matters</dt><dd>${md(f.why)}</dd><dt>Where</dt><dd>${md(f.where)}</dd><dt>Evidence</dt><dd>${f.evidence.length ? f.evidence.map((e) => `<span class="mono">${esc(e)}</span>`).join('') : '<span class="note">None yet. Flagscope does not guess.</span>'}</dd><dt>Reproduce</dt><dd>${md(f.repro)}</dd><dt>Fix</dt><dd>${md(f.fix)}</dd></dl>
+      ${fix ? `<div class="actions"><button class="btn pri" data-act="fix" data-id="${esc(f.id)}" ${busy ? 'disabled' : ''}>${busy === f.id ? '<span class="spin" aria-hidden="true"></span>' : ''}${esc(fix.label)}</button></div>` : ''}${err ? `<div class="err" role="alert">${esc(err)}</div>` : ''}</div></li>`
     }).join('')
-    const cap = firstFail(fs) ? `Signal stops at <b>${esc(firstFail(fs)!)}</b>.` : 'No failing stage observed.'
-    return `${verdict}<p class="lede">Based only on what this page did: real SDK calls and real HTTP responses. "No problem observed" is not proof that data was stored; the Stored stage needs admin-API evidence.</p>
-    <div class="pipe">${pipelineSVG(fs)}<div class="pipe-cap"><span>${cap}</span><button data-act="recheck">${busy === 'recheck' ? 'Rechecking…' : 'Recheck'}</button></div></div>
-    <div class="tally"><span><i class="dot" style="background:var(--fail)"></i>${t.fail} failing</span><span><i class="dot" style="background:var(--warn)"></i>${t.warn} warning</span><span><i class="dot" style="background:var(--ok)"></i>${t.pass} no problem observed</span><span><i class="dot" style="background:var(--mute)"></i>${t.unknown} not observable yet</span></div>
-    <ul class="checks">${items}</ul>`
-  }
-  const firstFail = (fs: Finding[]) => PIPE.find(([, id]) => fs.find((f) => f.id === id)?.status === 'fail')?.[0]
-
-  function viewFlags(): string {
-    const s = snap()
-    if (!s.flags.length) return '<p class="lede">No flags loaded yet.</p>'
-    const rows = s.flags.map((f) => `<tr><td><b>${esc(f.name)}</b></td><td>${f.enabled ? '<span class="badge b-ok">on</span>' : '<span class="badge b-none">off</span>'}</td><td class="mono">${esc(JSON.stringify(f.value))}</td><td class="mono">${esc(f.variant ?? '—')}</td><td>${f.experiment ? `<span class="badge ${f.experiment.inExperiment ? 'b-brand' : 'b-none'}">${f.experiment.inExperiment ? 'enrolled' : 'not enrolled'}</span>` : ''}</td></tr>`).join('')
-    return `<table class="tbl"><thead><tr><th>Flag</th><th>State</th><th>Value</th><th>Variant</th><th>Experiment</th></tr></thead><tbody>${rows}</tbody></table><p class="note" style="margin-top:12px">Identity: <span class="mono">${esc(s.identity ?? 'none')}</span>. Read-only: Flagscope never changes flags.</p>`
+    return `<p class="verdict ${v.cls}">${v.html}</p><p class="sub">Judged only from what this page's SDK did and what the server answered.</p>
+    <div class="trace">${pipelineSVG(fs, fresh)}<div class="trace-cap"><span>${stop ? `Stops at <b>${esc(stop)}</b>` : 'No failing stage'}</span><button class="link" data-act="${opts.rerun ? 'recheck' : 'refresh'}" ${busy ? 'disabled' : ''}>${busy === 'recheck' ? 'Rechecking…' : opts.rerun ? 'Recheck' : 'Refresh'}</button></div></div>
+    ${errors.get('__recheck') ? `<div class="err" role="alert">${esc(errors.get('__recheck'))}</div>` : ''}<ul class="checks">${items}</ul>`
   }
 
-  function viewExperiments(): string {
-    const s = snap(), fs = findings()
+  function viewFlags(s: Snapshot): string {
+    if (!s.flags.length) return '<p class="sub">No flags loaded yet. If your app has not called <code>init</code> for this identity, there is nothing to show.</p>'
+    const rows = s.flags.map((f) => `<tr><td><b>${esc(f.name)}</b></td><td><span class="tag ${f.enabled ? 'on' : ''}">${f.enabled ? 'on' : 'off'}</span></td><td class="mono">${esc(JSON.stringify(f.value) ?? '—')}</td><td class="mono">${esc(f.variant ?? '—')}</td><td>${f.experiment ? `<span class="tag ${f.experiment.inExperiment ? 'exp' : ''}">${f.experiment.inExperiment ? 'enrolled' : 'not enrolled'}</span>` : ''}</td></tr>`).join('')
+    return `<div class="scroll" tabindex="0" role="region" aria-label="Flags table"><table class="tbl"><thead><tr><th>Flag</th><th>State</th><th>Value</th><th>Variant</th><th>Experiment</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note" style="margin-top:12px">Identity <span class="mono">${esc(s.identity ?? 'none')}</span>. Values are what the SDK returned. Flagscope never changes flags.</p>`
+  }
+  function viewExperiments(s: Snapshot, fs: Finding[]): string {
     const exps = s.flags.filter((f) => f.experiment)
-    if (!exps.length) return '<p class="lede">No flag for this identity belongs to an experiment. Without an identity, Flagsmith returns no experiment data.</p>'
+    if (!exps.length) return '<p class="sub">No flag for this identity belongs to an experiment. Without an identity, Flagsmith returns no experiment data.</p>'
     const ex = fs.find((f) => f.id === 'exposure')!
-    return exps.map((f) => `<h2 class="t">${esc(f.experiment!.name)}</h2><dl class="kv"><dt>Flag</dt><dd class="mono">${esc(f.name)}</dd><dt>Enrollment</dt><dd>${f.experiment!.inExperiment ? 'Enrolled (server says <code>inExperiment</code>)' : 'Not enrolled'}</dd><dt>Variant</dt><dd class="mono">${esc(f.variant ?? 'none (no name set)')}</dd><dt>Exposure</dt><dd><span class="badge ${BADGE[ex.status][0]}">${BADGE[ex.status][1]}</span> ${md(ex.what)}</dd></dl>`).join('') + '<p class="note" style="margin-top:14px">A variant value alone does not prove enrollment or a recorded exposure; Flagscope shows both separately.</p>'
+    return exps.map((f) => `<h2>${esc(f.experiment!.name)}</h2><dl class="kv"><dt>Flag</dt><dd class="mono">${esc(f.name)}</dd><dt>Enrollment</dt><dd>${f.experiment!.inExperiment ? 'Enrolled (the server reports <code>inExperiment</code>)' : 'Not enrolled'}</dd><dt>Variant</dt><dd class="mono">${esc(f.variant ?? 'none (no name set)')}</dd><dt>Exposure</dt><dd>${ST[ex.status]} ${md(ex.what)}</dd></dl>`).join('') + '<p class="note" style="margin-top:16px">A variant value alone does not prove enrollment or a recorded exposure, so Flagscope reports them separately.</p>'
   }
-
-  function viewEvents(): string {
-    const s = snap()
+  function viewEvents(s: Snapshot): string {
     const ev = s.http.filter((h) => h.kind === 'events')
-    const tracked = s.calls.filter((c) => c.api === 'trackEvent' || c.api === 'trackExposureEvent' || c.api === 'getExperimentFlag')
-    const ok = ev.filter((e) => e.status && e.status < 300).reduce((n, e) => n + (e.events?.length ?? 0), 0)
-    const rows = [...ev].reverse().map((e) => `<div class="ev-row"><span class="tm">${ago(s.now, e.at)}</span><span class="nm">${esc((e.events ?? []).map((x) => x.event).join(', ') || 'events request')}<span class="id">${esc(e.url)}</span></span><span class="badge ${e.status && e.status < 300 ? 'b-ok' : 'b-fail'}">${esc(e.status ?? e.error ?? '…')}</span></div>`).join('')
-    return `<div class="buf"><span>SDK calls <b>${tracked.length}</b></span><span>Accepted by endpoint <b>${ok}</b></span><span class="note">accepted ≠ stored in warehouse</span></div><div class="feed">${rows || '<p class="lede">No events request yet. Flush with <code>flagsmith.flushEvents()</code>.</p>'}</div>`
+    const calls = s.calls.filter((c) => !c.error && (c.api === 'trackEvent' || c.api === 'trackExposureEvent' || c.api === 'getExperimentFlag')).reduce((a, c) => a + (c.count ?? 1), 0)
+    const ok = ev.filter((e) => e.status && e.status < 300).reduce((a, e) => a + (e.events?.length ?? 0), 0)
+    const rows = [...ev].reverse().map((e) => `<div class="row"><span class="t">${ago(s.now, e.at)}</span><span class="nm">${esc((e.events ?? []).map((x) => x.event).join(', ') || 'events request')}<span class="u">${esc(e.url)}</span></span><span class="mono" style="color:${e.status && e.status < 300 ? 'var(--ok)' : 'var(--fail)'}">${esc(e.status ?? e.errorName ?? 'error')}</span></div>`).join('')
+    return `<div class="stat"><span>SDK calls <b>${calls}</b></span><span>Events accepted <b>${ok}</b></span><span>Accepted does not mean stored</span></div>${rows || '<p class="sub">No events request yet. Flush with <code>flagsmith.flushEvents()</code>.</p>'}${s.dropped && (s.dropped.http || s.dropped.calls) ? `<p class="note">Older observations were dropped (${s.dropped.http} requests, ${s.dropped.calls} calls).</p>` : ''}`
   }
-
   function viewJourneys(): string {
-    if (!report) return '<p class="lede">No journey report loaded. Run <code>npm run journeys -w apps/demo-shop</code>, then reopen this tab.</p>'
-    const personas = [...new Set(report.cells.map((c) => c.persona))], variants = [...new Set(report.cells.map((c) => c.variant))]
-    const cell = (p: string, v: string) => { const c = report!.cells.find((x) => x.persona === p && x.variant === v); if (!c) return '<td><span class="note">—</span></td>'; return `<td><div class="cell">${ICON[c.status === 'pass' ? 'pass' : 'fail']}<span>${c.status}<small>${c.assignment} · ${c.ms} ms</small></span></div></td>` }
-    const fails = report.cells.filter((c) => c.status === 'fail')
-    return `<p class="lede">Synthetic browser journeys (Playwright). Pre-launch QA only: this says whether a flow worked for scripted users, never how real users convert. Generated ${esc(report.generatedAt)}.</p><table class="matrix"><thead><tr><th>Persona</th>${variants.map((v) => `<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>${personas.map((p) => `<tr><td class="p">${esc(p)}</td>${variants.map((v) => cell(p, v)).join('')}</tr>`).join('')}</tbody></table>${fails.map((c) => `<h2 class="t">${esc(c.persona)} × ${esc(c.variant)} failed</h2><div class="code-line">${esc(c.reason ?? '')}</div>${c.steps ? `<ol class="steps">${c.steps.map((s, i) => `<li class="${s.ok ? '' : 'bad'}"><span class="n">${i + 1}</span><span>${esc(s.name)}</span><span class="ms">${s.ms} ms</span></li>`).join('')}</ol>` : ''}${c.screenshot ? `<img alt="failure screenshot" src="${esc(c.screenshot)}" style="max-width:100%;border-radius:8px;margin-top:10px">` : ''}${c.reproduce ? `<div class="code-line" style="margin-top:10px">${esc(c.reproduce)}</div>` : ''}`).join('')}`
+    if (loadingExtras && !report) return '<p class="sub">Loading journey report…</p>'
+    const cells = Array.isArray(report?.cells) ? report!.cells.filter((c) => c && typeof c === 'object') : []
+    if (!report || !cells.length) return `<p class="sub">No journey report loaded. Run <code>npm run journeys</code>, then reopen this tab.</p>${extrasNote ? `<p class="note">${esc(extrasNote)}</p>` : ''}`
+    const t = Date.parse(report.generatedAt), mins = Number.isFinite(t) ? Math.round((Date.now() - t) / 60000) : NaN
+    const stale = !Number.isFinite(mins) || mins > 30
+    const personas = [...new Set(cells.map((c) => String(c.persona)))], cols = [...new Set(cells.map((c) => `${c.variant}|${c.assignment}`))]
+    const cell = (p: string, col: string) => { const [v, a] = col.split('|'); const c = cells.find((x) => String(x.persona) === p && `${x.variant}|${x.assignment}` === col); if (!c) return '<td><span class="note">—</span></td>'; const good = c.status === 'pass'; return `<td><div class="cellb">${ST[good ? 'pass' : 'fail']}<span>${good ? 'Pass' : 'Fail'}<small>${esc(a === 'forced' ? 'forced locally' : 'natural')} · ${esc(Number(c.ms) || 0)} ms</small></span></div></td>` }
+    const fails = cells.filter((c) => c.status === 'fail')
+    return `<p class="sub">Scripted browser personas (Playwright). Pre-launch QA of a flow, never evidence about real users or conversion. ${report.eventsSent ? 'Events WERE sent to the lab.' : 'No events were sent to Flagsmith.'} <span class="${stale ? 'stale' : ''}">${Number.isFinite(mins) ? `Generated ${mins < 2 ? 'just now' : `${mins} min ago`}${stale ? ': may be stale' : ''}.` : 'Generation time unknown.'}</span></p>
+    <div class="scroll" tabindex="0" role="region" aria-label="Journey results"><table class="matrix"><thead><tr><th>Persona</th>${cols.map((c) => `<th>${esc(c.split('|')[0])}${c.endsWith('forced') ? ' (forced)' : ''}</th>`).join('')}</tr></thead><tbody>${personas.map((p) => `<tr><td>${esc(p)}</td>${cols.map((c) => cell(p, c)).join('')}</tr>`).join('')}</tbody></table></div>
+    ${fails.map((c) => `<h2>${esc(c.persona)} on ${esc(c.variant)}${c.assignment === 'forced' ? ' (forced locally)' : ''} failed</h2><div class="code">${esc(c.reason ?? '')}</div>${Array.isArray(c.steps) ? `<ol class="steps">${c.steps.map((s, i) => `<li><span class="x ${s.ok ? '' : 'bad'}">${i + 1}</span><span ${s.ok ? '' : 'class="bad"'}>${esc(s.name)}</span><span class="x">${esc(Number(s.ms) || 0)} ms</span></li>`).join('')}</ol>` : ''}${typeof c.screenshot === 'string' && /^\/(?!\/)[\w./-]+$/.test(c.screenshot) ? `<img class="shot" alt="Failure screenshot: ${esc(c.persona)} on ${esc(c.variant)}" src="${esc(c.screenshot)}">` : ''}${c.reproduce ? `<div class="code" style="margin-top:8px">${esc(c.reproduce)}</div>` : ''}`).join('')}`
   }
 
+  // ---- render (coalesced; preserves focus and scroll) ----
   function render() {
-    const fs = findings(), t = summarise(fs)
-    const count = t.fail
-    const tabs: [Tab, string][] = [['flags', 'Flags'], ['experiments', 'Experiments'], ['events', 'Events'], ['doctor', 'Doctor'], ['journeys', 'Journeys']]
-    const body = { flags: viewFlags, experiments: viewExperiments, events: viewEvents, doctor: viewDoctor, journeys: viewJourneys }[tab]()
-    root.innerHTML = `<style>${STYLES}</style>${open ? `<aside class="fs ${wide ? 'wide' : ''}" role="dialog" aria-label="Flagscope"><div class="fs-head"><span class="wordmark">Flagscope</span><span class="chip mono">SDK ${esc(snap().sdkVersion ?? '?')}</span><span class="sp"></span><button class="ibtn" data-act="wide" aria-label="Toggle wide view">${ICON.expand}</button><button class="ibtn" data-act="close" aria-label="Close">${ICON.close}</button></div>
-      <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="tab" role="tab" aria-selected="${tab === k}" data-act="tab" data-id="${k}"><span class="lb">${l}</span>${k === 'doctor' ? `<span class="n ${count ? '' : 'ok'}">${count || '✓'}</span>` : ''}</button>`).join('')}</div>
-      <div class="fs-body">${body}</div><div class="fs-foot">Observed in this page only. Credentials are never read or shown.</div></aside>` : `<button class="launch" data-act="open" aria-label="Open Flagscope">Flagscope <span class="n ${count ? '' : 'ok'}">${count || '✓'}</span></button>`}`
+    scheduled = 0
+    if (destroyed) return
+    const s = snap(), fs = diagnose(s), { badge } = countOf(fs)
+    const lc = $('lcount'); lc.textContent = badge.v; lc.className = `n ${badge.c}`
+    launcher.hidden = open; panel.hidden = !open
+    if (!open) return
+    panel.classList.toggle('wide', wide); (root.querySelector('[data-act=wide]') as HTMLElement).setAttribute('aria-pressed', String(wide))
+    $('meta').textContent = s.sdkVersion ? `SDK ${s.sdkVersion}` : ''
+    if (!tabs().some(([k]) => k === tab)) tab = 'doctor'
+    const tabsEl = $('tabs'), tabFocus = root.activeElement && tabsEl.contains(root.activeElement) ? (root.activeElement as HTMLElement).id : ''
+    tabsEl.innerHTML = tabs().map(([k, l]) => `<button class="tab" role="tab" id="t-${k}" aria-selected="${tab === k}" aria-controls="panel" tabindex="${tab === k ? 0 : -1}" data-act="tab" data-id="${k}">${l}${k === 'doctor' && badge.v ? `<span class="n ${badge.c}">${badge.v}</span>` : ''}</button>`).join('')
+    if (tabFocus) (root.getElementById(tabFocus) as HTMLElement | null)?.focus({ preventScroll: true })
+    const body = $('body'); body.setAttribute('aria-labelledby', `t-${tab}`); body.id = 'panel'
+    const prevScroll = body.scrollTop, active = root.activeElement as HTMLElement | null
+    const keep = active && body.contains(active) ? { a: active.dataset.act, i: active.dataset.id } : null
+    body.innerHTML = { flags: () => viewFlags(s), experiments: () => viewExperiments(s, fs), events: () => viewEvents(s), doctor: () => viewDoctor(fs, true), journeys: () => viewJourneys() }[tab]()
+    body.scrollTop = prevScroll
+    if (keep?.a) (body.querySelector(`[data-act="${keep.a}"]${keep.i ? `[data-id="${keep.i}"]` : ''}`) as HTMLElement | null)?.focus({ preventScroll: true })
+    $('foot').textContent = tab === 'doctor' ? 'Evidence: this page (SDK calls, HTTP responses). Stored also uses admin-API data you supply.' : tab === 'journeys' ? 'Synthetic test outcomes from a lab app.' : 'Read-only view of what the SDK returned and sent.'
+    const v = verdictOf(fs).text; if (v !== announced) { announced = v; $('live').textContent = `Flagscope Doctor: ${v}` }
   }
+  const schedule = () => { if (scheduled || destroyed) return; scheduled = 1; const f = () => { if (!destroyed) render() }; if (typeof requestAnimationFrame === 'function' && document.visibilityState === 'visible') { scheduled = requestAnimationFrame(f) } else setTimeout(f, 32) }
 
   async function refreshExtras() {
-    try { server = await opts.serverEvidence?.() } catch { server = undefined }
-    try { report = await opts.journeys?.() } catch { report = undefined }
+    if (!opts.serverEvidence && !opts.journeys) return
+    loadingExtras = true; extrasNote = ''; schedule()
+    const [a, b] = await Promise.allSettled([opts.serverEvidence ? withTimeout(opts.serverEvidence(), 8000, 'Server evidence') : Promise.resolve(undefined), opts.journeys ? withTimeout(opts.journeys(), 8000, 'Journey report') : Promise.resolve(undefined)])
+    if (a.status === 'fulfilled') server = a.value; else extrasNote = `Warehouse evidence unavailable: ${(a.reason as Error)?.message ?? a.reason}`
+    if (b.status === 'fulfilled') report = b.value; else extrasNote = `${extrasNote} Journey report unavailable: ${(b.reason as Error)?.message ?? b.reason}`.trim()
+    loadingExtras = false; schedule()
   }
 
+  const focusLauncher = () => launcher.focus()
+  const focusTab = () => (root.querySelector(`#t-${tab}`) as HTMLElement | null)?.focus()
   root.addEventListener('click', async (e) => {
     const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null
     if (!el) return
     const act = el.dataset.act, id = el.dataset.id
-    if (act === 'open') { open = true; await refreshExtras() }
-    else if (act === 'close') open = false
-    else if (act === 'wide') wide = !wide
-    else if (act === 'tab') { tab = id as Tab; if (tab === 'journeys') await refreshExtras() }
-    else if (act === 'toggle') openCheck = openCheck === id ? null : id!
-    else if (act === 'recheck' && !busy) { busy = 'recheck'; render(); inst.reset(); await opts.rerun?.(); await refreshExtras(); busy = null }
-    else if (act === 'fix' && id && !busy) { busy = id; render(); try { await opts.applyFix?.[id]?.run(); inst.reset(); await opts.rerun?.(); await refreshExtras() } finally { busy = null } }
+    if (act === 'open') { open = true; render(); focusTab(); void refreshExtras(); return }
+    if (act === 'close') { open = false; render(); focusLauncher(); return }
+    if (act === 'wide') wide = !wide
+    else if (act === 'tab') { tab = id as Tab; if (tab === 'journeys') void refreshExtras() }
+    else if (act === 'toggle' && id) { expanded.has(id) ? expanded.delete(id) : expanded.add(id) }
+    else if (act === 'refresh') { void refreshExtras() }
+    else if ((act === 'recheck' || act === 'fix') && !busy) {
+      busy = act === 'fix' ? id! : 'recheck'; errors.clear(); render()
+      try {
+        if (act === 'fix') await withTimeout(Promise.resolve(opts.applyFix?.[id!]?.run()), 20_000, 'The fix')
+        inst.reset()
+        await withTimeout(Promise.resolve(opts.rerun?.()), 20_000, 'Recheck')
+        await refreshExtras()
+      } catch (err) { errors.set(act === 'fix' ? id! : '__recheck', `${act === 'fix' ? 'The fix' : 'Recheck'} failed: ${(err as Error)?.message ?? err}`) }
+      finally { busy = null }
+    }
     render()
   })
+  root.addEventListener('keydown', (e) => {
+    const k = e as KeyboardEvent
+    if (k.key === 'Escape' && open) { open = false; render(); focusLauncher(); k.stopPropagation(); return }
+    const t = (k.target as HTMLElement)?.closest?.('[role=tab]') as HTMLElement | null
+    if (t && ['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(k.key)) {
+      const list = tabs().map(([x]) => x), i = list.indexOf(tab), n = k.key === 'Home' ? 0 : k.key === 'End' ? list.length - 1 : (i + (k.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length
+      tab = list[n]!; if (tab === 'journeys') void refreshExtras(); render(); focusTab(); k.preventDefault()
+    }
+  })
 
-  const unsub = inst.subscribe(() => { if (!busy) queueMicrotask(render) })
-  refreshExtras().then(render)
-  render()
-  return { open: () => { open = true; render() }, close: () => { open = false; render() }, refresh: async () => { await refreshExtras(); render() }, destroy: () => { unsub(); host.remove() } }
+  const unsub = inst.subscribe(schedule)
+  const attach = () => { if (!destroyed && !host.isConnected) document.body.appendChild(host) }
+  if (document.body) attach(); else document.addEventListener('DOMContentLoaded', attach, { once: true })
+  render(); void refreshExtras()
+  return {
+    open: () => { open = true; render(); focusTab() }, close: () => { open = false; render() }, refresh: async () => { await refreshExtras(); render() },
+    destroy: () => { destroyed = true; unsub(); if (typeof scheduled === 'number' && scheduled > 1) cancelAnimationFrame?.(scheduled); host.remove() },
+  }
 }

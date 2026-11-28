@@ -161,6 +161,16 @@ test('production: a project with a production environment is protected even when
     assert.equal(await getKey(), null, 'nothing may change')
   } finally { await admin('DELETE', `/environments/${created.api_key}/`) }
 })
+test('security: a hard-linked plan.json is never truncated through the link', () => {
+  const r = mkrepo({ 'src/checkout.ts': FIXTURE }); const victim = join(mkdtempSync(join(tmpdir(), 'hl-')), 'victim.txt'); writeFileSync(victim, 'precious')
+  mkdirSync(join(r, '.flagsmith-doctor')); execFileSync('ln', [victim, join(r, '.flagsmith-doctor/plan.json')])
+  const d = run('diagnose.mjs', A(r), ENV, r); assert.equal(readFileSync(victim, 'utf8'), 'precious'); assert.equal(d.json.status, 'error', d.raw)
+})
+test('fail closed on production: an unreadable environment list is treated as production-affecting', () => {
+  const wrapper = join(mkdtempSync(join(tmpdir(), 'wrap2-')), 'flagsmith'); writeFileSync(wrapper, `#!/bin/sh\ncase "$*" in *"environments/?project"*) echo "Error: nope" >&2; exit 1;; esac\nexec ${BIN} "$@"\n`); chmodSync(wrapper, 0o755)
+  const d = run('diagnose.mjs', A(repo), { ...ENV, FLAGSMITH_BIN: wrapper }, repo); assert.equal(d.json.isProduction, true, d.raw)
+  const ap = spawnSync('node', [join(S, 'apply.mjs'), ...A(repo, ['--execute', '--approve', 'x'])], { env: { ...ENV, FLAGSMITH_BIN: wrapper }, encoding: 'utf8', cwd: repo }); assert.equal(JSON.parse(ap.stdout).status, 'refused')
+})
 test('fail closed on git: untracked files and dirty files are not edited', () => {
   const untracked = mkrepo({ 'src/checkout.ts': FIXTURE }, { commit: false }); let ap = approve(untracked, ['--only', run('diagnose.mjs', A(untracked), ENV, untracked).json.fixes.find((f) => f.kind === 'edit').id])
   const id = run('diagnose.mjs', A(untracked), ENV, untracked).json.fixes.find((f) => f.kind === 'edit').id

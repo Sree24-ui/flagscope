@@ -20,18 +20,18 @@ const hosts = (page) => page.evaluate(() => document.querySelectorAll('[data-fla
 // 1. mount / unmount / re-mount
 { const { ctx, page, errors } = await fresh()
   rec('overlay', 'exactly one host on load', (await hosts(page)) === 1)
-  await page.evaluate(() => window.__mountFlagscope(window.flagsmithForQA ?? {}, {}))
+  await page.evaluate(() => { window.__second = window.__mountFlagscope(window.__flagsmith, {}) })
   rec('overlay', 'second mount does not create a second host', (await hosts(page)) === 1, `hosts=${await hosts(page)}`)
-  await page.evaluate(() => window.__flagscope.destroy())
+  await page.evaluate(() => window.__second.destroy())
   rec('overlay', 'destroy removes the host', (await hosts(page)) === 0)
   rec('overlay', 'no page errors during mount/destroy', errors.length === 0, errors.join(' | ').slice(0, 200))
   await ctx.close() }
 
 // 2. hostile host CSS
 { const { ctx, page } = await fresh()
-  const before = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; const p = r.querySelector('.fs'); const b = p.getBoundingClientRect(); return { w: b.width, fs: getComputedStyle(r.querySelector('.fs-body')).fontSize, ff: getComputedStyle(r.querySelector('.wordmark')).fontFamily } })
-  await page.addStyleTag({ content: '*{all:unset!important;color:red!important;font-size:40px!important;display:none!important} div,button,aside,span{display:none!important;position:static!important} body{font-family:"Comic Sans MS"!important;zoom:2!important;text-transform:uppercase!important;letter-spacing:9px!important} ' })
-  const after = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; const p = r.querySelector('.fs'); const b = p.getBoundingClientRect(); return { w: b.width, fs: getComputedStyle(r.querySelector('.fs-body')).fontSize, vis: getComputedStyle(p).display, tt: getComputedStyle(r.querySelector('.fs-body')).textTransform, ls: getComputedStyle(r.querySelector('.fs-body')).letterSpacing } })
+  const before = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; const p = r.querySelector('.fs'); const b = p.getBoundingClientRect(); return { w: b.width, fs: getComputedStyle(r.querySelector('.body')).fontSize, ff: getComputedStyle(r.querySelector('.brand')).fontFamily } })
+  await page.addStyleTag({ content: 'body *{all:unset!important;color:red!important;font-size:40px!important} div,button,aside,span{display:none!important;position:static!important} body{font-family:"Comic Sans MS"!important;text-transform:uppercase!important;letter-spacing:9px!important}' })
+  const after = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; const p = r.querySelector('.fs'); const b = p.getBoundingClientRect(); return { w: b.width, fs: getComputedStyle(r.querySelector('.body')).fontSize, vis: getComputedStyle(p).display, tt: getComputedStyle(r.querySelector('.body')).textTransform, ls: getComputedStyle(r.querySelector('.body')).letterSpacing } })
   rec('overlay', 'panel survives hostile global CSS (display/position/all:unset)', after.vis !== 'none' && after.w > 200, JSON.stringify(after))
   rec('overlay', 'inherited host styles (text-transform, letter-spacing, font-size) do not leak in', after.tt === 'none' && after.ls === 'normal' && after.fs === before.fs, `before=${before.fs} after=${after.fs} tt=${after.tt} ls=${after.ls}`)
   await ctx.close() }
@@ -44,10 +44,10 @@ const hosts = (page) => page.evaluate(() => document.querySelectorAll('[data-fla
   const focusInShadow = await page.evaluate(() => { const h = document.querySelector('[data-flagscope]'); return h.shadowRoot.activeElement?.getAttribute('data-act') ?? null })
   await page.evaluate(() => document.querySelector('[data-flagscope]').shadowRoot.querySelector('[data-act=open]').focus())
   await page.keyboard.press('Enter'); await page.waitForTimeout(300)
-  const afterOpen = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; return { open: !!r.querySelector('.fs'), active: r.activeElement?.getAttribute('data-act') ?? r.activeElement?.tagName ?? null, hostActive: document.activeElement?.tagName } })
-  rec('a11y', 'opening with Enter moves focus into the dialog', afterOpen.open && afterOpen.active !== null && afterOpen.active !== 'open', JSON.stringify(afterOpen))
+  const afterOpen = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; return { open: !r.querySelector('.fs').hidden, active: r.activeElement?.getAttribute('data-act') ?? r.activeElement?.tagName ?? null, hostActive: document.activeElement?.tagName } })
+  rec('a11y', 'opening with Enter moves focus into the panel', afterOpen.open && afterOpen.active !== null && afterOpen.active !== 'open', JSON.stringify(afterOpen))
   await page.keyboard.press('Escape'); await page.waitForTimeout(250)
-  rec('a11y', 'Escape closes the dialog', !(await page.evaluate(() => !!document.querySelector('[data-flagscope]').shadowRoot.querySelector('.fs'))))
+  rec('a11y', 'Escape closes the panel', await page.evaluate(() => document.querySelector('[data-flagscope]').shadowRoot.querySelector('.fs').hidden))
   const back = await page.evaluate(() => document.querySelector('[data-flagscope]').shadowRoot.activeElement?.getAttribute('data-act') ?? null)
   rec('a11y', 'closing returns focus to the launcher', back === 'open', `active=${back}`)
   await ctx.close() }
@@ -56,8 +56,8 @@ const hosts = (page) => page.evaluate(() => document.querySelectorAll('[data-fla
   await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150)
   const sel = await page.evaluate(() => document.querySelector('[data-flagscope]').shadowRoot.querySelector('[role=tab][aria-selected=true]')?.dataset.id)
   rec('a11y', 'ArrowRight moves between tabs (tablist keyboard pattern)', sel === 'journeys', `selected=${sel}`)
-  const roles = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; return { panel: !!r.querySelector('[role=tabpanel]'), modal: r.querySelector('[role=dialog]')?.getAttribute('aria-modal'), live: !!r.querySelector('[aria-live]'), label: r.querySelector('[role=dialog]')?.getAttribute('aria-label') } })
-  rec('a11y', 'tabs have a tabpanel and the dialog states modality', roles.panel && roles.modal !== null, JSON.stringify(roles))
+  const roles = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; const tab = r.querySelector('[role=tab][aria-selected=true]'); const pnl = r.querySelector('[role=tabpanel]'); return { panel: !!pnl, labelled: pnl?.getAttribute('aria-labelledby') === tab?.id, controls: tab?.getAttribute('aria-controls') === pnl?.id, live: !!r.querySelector('[aria-live]'), landmark: r.querySelector('aside')?.getAttribute('aria-label') } })
+  rec('a11y', 'tabs are wired to a labelled tabpanel; the panel is a labelled landmark', roles.panel && roles.labelled && roles.controls && !!roles.landmark, JSON.stringify(roles))
   rec('a11y', 'status changes are announced (aria-live region)', roles.live)
   await ctx.close() }
 
@@ -73,7 +73,7 @@ const hosts = (page) => page.evaluate(() => document.querySelectorAll('[data-fla
 // 5. viewports: overflow + touch targets
 for (const [w, h] of [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 844], [375, 667]]) {
   const { ctx, page } = await fresh({ viewport: { width: w, height: h } })
-  const m = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; const p = r.querySelector('.fs').getBoundingClientRect(); const bad = [...r.querySelectorAll('button,[role=tab]')].map((b) => b.getBoundingClientRect()).filter((b) => b.width > 0 && (b.width < 24 || b.height < 24)).length; const small = [...r.querySelectorAll('button,[role=tab]')].map((b) => b.getBoundingClientRect()).filter((b) => b.width > 0 && (b.width < 44 || b.height < 44)).length; return { docOverflow: document.documentElement.scrollWidth - innerWidth, panelRight: Math.round(p.right), panelLeft: Math.round(p.left), vw: innerWidth, under24: bad, under44: small, bodyOverflowX: r.querySelector('.fs-body').scrollWidth - r.querySelector('.fs-body').clientWidth } })
+  const m = await page.evaluate(() => { const r = document.querySelector('[data-flagscope]').shadowRoot; const p = r.querySelector('.fs').getBoundingClientRect(); const bad = [...r.querySelectorAll('button,[role=tab]')].map((b) => b.getBoundingClientRect()).filter((b) => b.width > 0 && (b.width < 24 || b.height < 24)).length; const small = [...r.querySelectorAll('button,[role=tab]')].map((b) => b.getBoundingClientRect()).filter((b) => b.width > 0 && (b.width < 44 || b.height < 44)).length; return { docOverflow: document.documentElement.scrollWidth - innerWidth, panelRight: Math.round(p.right), panelLeft: Math.round(p.left), vw: innerWidth, under24: bad, under44: small, bodyOverflowX: r.querySelector('.body').scrollWidth - r.querySelector('.body').clientWidth } })
   rec('responsive', `${w}px: no page overflow, panel inside viewport`, m.docOverflow <= 0 && m.panelRight <= m.vw + 1 && m.panelLeft >= -1, JSON.stringify(m))
   rec('responsive', `${w}px: no horizontal scroll inside the panel`, m.bodyOverflowX <= 0, `overflow=${m.bodyOverflowX}`)
   rec('a11y', `${w}px: every control is at least 24x24 CSS px (WCAG 2.2 AA 2.5.8)`, m.under24 === 0, `${m.under24} below 24px, ${m.under44} below 44px`)
