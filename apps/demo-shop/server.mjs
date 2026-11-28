@@ -30,7 +30,7 @@ const pick = async (wantControl) => {
 const identities = { variant: await pick(false), control: await pick(true) }
 
 const admin = async (method, path, body) => {
-  const r = await fetch(`${FLAGSMITH}/api/v1${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Token ${lab.token}` }, body: body ? JSON.stringify(body) : undefined })
+  let r; for (let i = 0; ; i++) { try { r = await fetch(`${FLAGSMITH}/api/v1${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Token ${lab.token}` }, body: body ? JSON.stringify(body) : undefined }); break } catch (e) { if (i >= 3) throw e; await new Promise((ok) => setTimeout(ok, 300)) } } // the server closes idle keep-alive sockets
   const t = await r.text(); return { status: r.status, json: t ? JSON.parse(t) : null }
 }
 const setVariantKey = async (key) => {

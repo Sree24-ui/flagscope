@@ -16,6 +16,8 @@ const BIN = resolve(import.meta.dirname, '../../../node_modules/.bin/flagsmith')
 const ENV = { ...process.env, FLAGSMITH_API_URL: BASE, FLAGSMITH_API_KEY_127_0_0_1_8000: LAB.masterKey, FLAGSMITH_BIN: BIN }
 const run = (script, args, env = ENV, cwd) => { const r = spawnSync('node', [join(S, script), ...args], { env, cwd, encoding: 'utf8' }); return { code: r.status, json: (() => { try { return JSON.parse(r.stdout) } catch { return null } })(), raw: r.stdout + r.stderr } }
 const admin = async (m, p, b, n = 3) => { let r; for (let i = 0; i < n; i++) { try { r = await fetch(`${BASE}/api/v1${p}`, { method: m, headers: { 'Content-Type': 'application/json', Authorization: `Token ${LAB.token}` }, body: b && JSON.stringify(b) }); break } catch (e) { if (i === n - 1) throw e; await new Promise((ok) => setTimeout(ok, 300)) } } const t = await r.text(); return { status: r.status, json: t ? JSON.parse(t) : null } }
+// retry: the server closes idle keep-alive sockets, which makes Node's fetch fail once in a while
+const sdkGet = async (p) => { for (let i = 0; ; i++) { try { return await (await fetch(`${BASE}/api/v1${p}`, { headers: { 'X-Environment-Key': LAB.envKey } })).json() } catch (e) { if (i >= 3) throw e; await new Promise((ok) => setTimeout(ok, 300)) } } }
 const setKey = async (key) => { const f = (await admin('GET', `/projects/${LAB.projectId}/features/${LAB.featureId}/`)).json; const o = f.multivariate_options[0]; return admin('PUT', `/projects/${LAB.projectId}/features/${LAB.featureId}/mv-options/${o.id}/`, { feature: LAB.featureId, type: 'unicode', string_value: o.string_value, key, default_percentage_allocation: o.default_percentage_allocation }) }
 const getKey = async () => (await admin('GET', `/projects/${LAB.projectId}/features/${LAB.featureId}/`)).json.multivariate_options[0].key
 const A = (repo, extra = []) => ['--env', LAB.envKey, '--repo', repo, ...extra]
@@ -210,7 +212,7 @@ test('approved apply fixes Flagsmith (via the CLI) and the code; audit has inten
   const v = run('verify.mjs', ['--env', LAB.envKey, '--repo', repo], ENV, repo)
   assert.ok(['verified', 'resolved_with_gaps'].includes(v.json.status), v.raw); assert.ok(v.json.notProven.length > 0)
   // bucketing depends on the environment key, so find an identity Flagsmith puts in the variant instead of hard-coding one
-  let vid = ''; for (let i = 1; i < 80 && !vid; i++) { const id = `probe_${i}`; const r = await fetch(`${BASE}/api/v1/identities/?identifier=${id}`, { headers: { 'X-Environment-Key': LAB.envKey } }); const fl = (await r.json()).flags.find((x) => x.feature.name === 'checkout_flow'); if (fl?.feature_state_value === 'one_click') vid = id }
+  let vid = ''; for (let i = 1; i < 80 && !vid; i++) { const id = `probe_${i}`; const fl = (await sdkGet(`/identities/?identifier=${id}`)).flags.find((x) => x.feature.name === 'checkout_flow'); if (fl?.feature_state_value === 'one_click') vid = id }
   assert.ok(vid, 'no identity bucketed into the variant')
   const ev = run('verify.mjs', ['--env', LAB.envKey, '--repo', repo, '--identity', vid], ENV, repo)
   assert.equal(ev.json.evaluate[0].flag, 'checkout_flow'); assert.equal(ev.json.evaluate[0].value, 'one_click')
