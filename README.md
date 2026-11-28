@@ -18,7 +18,7 @@ Flagscope finds the silent reasons an experiment records no or wrong data, shows
 Needs Docker, Node 20+ and a Chromium (`npx playwright install chromium`).
 
 ```bash
-git clone <this repo> && cd flagscope && npm install
+git clone https://github.com/Sree24-ui/flagscope && cd flagscope && npm install
 npm run lab:up        # self-hosted Flagsmith + seed (credentials go to ~/.config/flagscope, not the repo)
 npm run demo          # builds and serves the lab shop at http://127.0.0.1:5173
 ```
