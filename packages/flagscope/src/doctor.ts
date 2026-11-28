@@ -1,0 +1,137 @@
+import type { Finding, HttpRecord, Snapshot, Status } from './types'
+
+const CLOUD_EVENTS_HOST = 'events.api.flagsmith.com'
+const FLUSH_INTERVAL_MS = 10_000 // SDK default eventProcessorConfig.flushInterval
+
+const host = (u?: string) => { try { return new URL(u ?? '').host } catch { return '' } }
+const isFlagsmithCloud = (h: string) => /(^|\.)flagsmith\.com$/.test(h)
+const eventsOf = (s: Snapshot) => s.http.filter((h) => h.kind === 'events')
+const experimentFlags = (s: Snapshot) => s.flags.filter((f) => f.experiment?.inExperiment)
+const attempted = (s: Snapshot) => s.calls.filter((c) => c.api === 'trackEvent' || c.api === 'trackExposureEvent' || c.api === 'getExperimentFlag')
+
+const f = (id: string, status: Status, title: string, body: Omit<Finding, 'id' | 'status' | 'title'>): Finding => ({ id, status, title, ...body })
+
+function lev(a: string, b: string) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)])
+  for (let j = 1; j <= b.length; j++) d[0]![j] = j
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))
+  return d[a.length]![b.length]!
+}
+
+export function checkEventsEnabled(s: Snapshot): Finding {
+  const exp = s.flags.filter((x) => x.experiment)
+  if (s.eventsEnabled) return f('events-enabled', 'pass', 'Events pipeline', { what: 'The events pipeline is on (`flagsmith.eventsEnabled` is true).', why: 'Without it, exposures and conversions are never recorded.', where: '`flagsmith.init({ enableEvents })`', evidence: ['flagsmith.eventsEnabled === true'], repro: 'Read `flagsmith.eventsEnabled` after init.', fix: 'None needed.' })
+  if (exp.length) return f('events-enabled', 'fail', 'Events pipeline', { what: `The events pipeline is off, but ${exp.map((x) => x.name).join(', ')} belongs to an experiment.`, why: 'With `enableEvents` unset, `getExperimentFlag` degrades to a plain flag read and `trackEvent` is a no-op. The experiment records nothing and nothing warns you.', where: '`flagsmith.init({ ... })` in your app bootstrap', evidence: ['flagsmith.eventsEnabled === false', `experiment flags: ${exp.map((x) => `${x.name} (experiment "${x.experiment!.name}")`).join(', ')}`], repro: 'Call `flagsmith.trackEvent("x")` and watch the Network tab: no request is made.', fix: 'Pass `enableEvents: true` (and `eventProcessorConfig.eventsApiUrl` when self-hosting) to `flagsmith.init`.' })
+  return f('events-enabled', 'unknown', 'Events pipeline', { what: 'The events pipeline is off and no experiment flag has been seen for this identity yet.', why: 'Only matters if you run an experiment.', where: '`flagsmith.init({ enableEvents })`', evidence: [], repro: 'Re-run after the flags have loaded for an identity.', fix: 'Pass `enableEvents: true` before using experiments.' })
+}
+
+export function checkEventsEndpoint(s: Snapshot): Finding {
+  const ev = eventsOf(s)
+  const base = { why: 'Events must reach the server that owns your experiment. SDKs send them to Flagsmith Cloud by default, even when flags come from your own server.', where: '`eventProcessorConfig.eventsApiUrl` in `flagsmith.init`', repro: 'Open the Network tab and filter for `v1/events`.' }
+  if (!ev.length) return f('events-endpoint', 'unknown', 'Events endpoint', { ...base, what: 'No events request has been observed yet, so the destination is unknown.', evidence: [], fix: 'Trigger a flush (`await flagsmith.flushEvents()`) and re-check. Pass `flagscope.fetch` as `fetch` in init so requests can be observed.' })
+  const dests = [...new Set(ev.map((e) => host(e.url)))]
+  const apiHost = host(s.apiUrl)
+  const toCloud = dests.includes(CLOUD_EVENTS_HOST)
+  if (toCloud && apiHost && !isFlagsmithCloud(apiHost)) return f('events-endpoint', 'fail', 'Events endpoint', { ...base, what: `Flags come from ${apiHost}, but events are sent to Flagsmith Cloud (${CLOUD_EVENTS_HOST}).`, evidence: ev.map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'Set `eventProcessorConfig.eventsApiUrl` to your Flagsmith API URL ending in `/api/` (Flagsmith-database warehouse) or to your ingestion service URL.' })
+  if (apiHost && !dests.includes(apiHost) && !(isFlagsmithCloud(apiHost) && dests.every(isFlagsmithCloud))) return f('events-endpoint', 'warn', 'Events endpoint', { ...base, what: `Events go to ${dests.join(', ')}, not to the flags host ${apiHost}.`, evidence: ev.map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'Fine if that is your ingestion service. Otherwise point `eventsApiUrl` at your Flagsmith API URL ending in `/api/`.' })
+  return f('events-endpoint', 'pass', 'Events endpoint', { ...base, what: `Events are sent to ${dests.join(', ')}.`, evidence: ev.slice(-3).map((e) => `${e.method} ${e.url} -> ${e.status ?? e.error}`), fix: 'None needed.' })
+}
+
+export function checkEventsDelivery(s: Snapshot): Finding {
+  const ev = eventsOf(s)
+  const base = { where: 'Events request / the Flagsmith events endpoint', repro: 'Network tab: filter `v1/events`, inspect status codes.' }
+  if (!ev.length) return f('events-delivery', 'unknown', 'Event delivery', { ...base, what: 'No events request has been observed.', why: 'Delivery can only be judged from real responses.', evidence: [], fix: 'Trigger an exposure or `trackEvent` then `flushEvents()`.' })
+  const refused = ev.filter((e) => e.status === 401 || e.status === 403)
+  const wrongPath = ev.filter((e) => e.status === 404 || e.status === 405)
+  const transient = ev.filter((e) => e.error || (e.status !== undefined && (e.status >= 500 || e.status === 408 || e.status === 429)))
+  const line = (e: HttpRecord) => `${e.method} ${e.url} -> ${e.status ?? e.error}`
+  if (refused.length) return f('events-delivery', 'fail', 'Event delivery', { ...base, what: `The events endpoint refused the environment key (HTTP ${refused[0]!.status}). The SDK stops tracking after this, silently.`, why: 'On a 401/403 the SDK drops the buffered events and disables event tracking until the page reloads. Nothing appears in the UI.', evidence: refused.map(line), fix: 'Send events to the server that issued the key: set `eventProcessorConfig.eventsApiUrl` correctly, then reload.' })
+  if (wrongPath.length) return f('events-delivery', 'fail', 'Event delivery', { ...base, what: `The events URL answered HTTP ${wrongPath[0]!.status}: the path is wrong, and the SDK dropped the batch.`, why: 'Other 4xx responses are treated as rejected and the batch is discarded without retry.', evidence: wrongPath.map(line), fix: 'The SDK appends `v1/events` itself: `eventsApiUrl` must end with `/api/` for the Flagsmith-database warehouse.' })
+  if (transient.length && !ev.some((e) => e.status && e.status >= 200 && e.status < 300)) return f('events-delivery', 'warn', 'Event delivery', { ...base, what: 'Events requests are failing (network error or 5xx). The SDK retries up to 3 times and keeps the batch for the next flush.', why: 'Events may be delayed or lost if the page closes first.', evidence: transient.map(line), fix: 'Check that the events endpoint is reachable from the browser (CORS, TLS, network).' })
+  if (ev.some((e) => e.status && e.status >= 200 && e.status < 300)) return f('events-delivery', 'pass', 'Event delivery', { ...base, what: 'The events endpoint accepted the SDK\'s requests (HTTP 2xx). Accepted does not prove the warehouse stored them.', why: 'Storage is only observable server-side; see the warehouse check.', evidence: ev.slice(-3).map(line), fix: 'None needed.' })
+  return f('events-delivery', 'unknown', 'Event delivery', { ...base, what: 'Events requests are in flight.', why: '', evidence: ev.map(line), fix: 'Re-check in a moment.' })
+}
+
+export function checkExposure(s: Snapshot): Finding {
+  const exps = experimentFlags(s)
+  const base = { why: 'Only `getExperimentFlag` / `trackExposureEvent` record `$flag_exposure`. `getValue` and `hasFeature` read the flag without counting the identity in the experiment.', where: 'Wherever your code reads the experiment flag' }
+  if (!exps.length) return f('exposure', 'unknown', 'Exposure recording', { ...base, what: 'No flag for this identity is in a running experiment, so there is nothing to record.', evidence: [], repro: 'Identify a user who is enrolled, then re-check.', fix: 'Make sure an identity is set and the experiment is started.' })
+  const rows = exps.map((x) => {
+    const reads = s.calls.filter((c) => c.name === x.name && (c.api === 'getValue' || c.api === 'hasFeature'))
+    const expCalls = s.calls.filter((c) => c.name === x.name && (c.api === 'getExperimentFlag' || c.api === 'trackExposureEvent'))
+    const sent = eventsOf(s).some((e) => e.status !== undefined && e.status >= 200 && e.status < 300 && e.events?.some((ev) => ev.event === '$flag_exposure' && ev.feature_name === x.name))
+    return { x, reads, expCalls, sent }
+  })
+  const bad = rows.filter((r) => r.reads.length && !r.expCalls.length)
+  if (bad.length) return f('exposure', 'fail', 'Exposure recording', { ...base, what: `${bad.map((r) => r.x.name).join(', ')} is read with ${[...new Set(bad.flatMap((r) => r.reads.map((c) => c.api)))].join('/')} but never with getExperimentFlag. No exposure is recorded.`, evidence: bad.map((r) => `${r.x.name}: ${r.reads.length} ${r.reads[0]!.api}() call(s), 0 getExperimentFlag() calls`), repro: 'Call `flagsmith.getValue(flag)` then `flush`: the events request has no `$flag_exposure`.', fix: 'Replace `flagsmith.getValue(name)` with `flagsmith.getExperimentFlag(name)` (it returns the flag object; use `.value`).' })
+  const missing = rows.filter((r) => !r.sent)
+  if (rows.every((r) => r.sent)) return f('exposure', 'pass', 'Exposure recording', { ...base, what: 'A `$flag_exposure` event was delivered for every experiment flag in use.', evidence: rows.map((r) => `${r.x.name}: $flag_exposure accepted (HTTP 2xx)`), repro: 'Network tab: the `v1/events` body contains `$flag_exposure`.', fix: 'None needed.' })
+  return f('exposure', 'unknown', 'Exposure recording', { ...base, what: `No delivered exposure yet for ${missing.map((r) => r.x.name).join(', ')}.`, evidence: [], repro: 'Read the flag with getExperimentFlag, flush, re-check.', fix: 'Call `getExperimentFlag` where the variant is used, then `flushEvents()`.' })
+}
+
+export function checkVariantName(s: Snapshot): Finding {
+  const exps = experimentFlags(s)
+  const base = { why: 'Results are split by variant name. A variant with no name is served normally, but its exposure is stored with an empty value and the experiment cannot attribute outcomes to it.', where: 'Flagsmith: the multivariate option\'s `key` (feature -> value options)' }
+  const bad = exps.filter((x) => (x.variant === null || x.variant === undefined || x.variant === '') && x.enabled)
+  const emptyExposure = eventsOf(s).flatMap((e) => (e.events ?? []).filter((ev) => ev.event === '$flag_exposure' && (ev.value === null || ev.value === '')))
+  if (bad.length || emptyExposure.length) return f('variant-name', 'fail', 'Variation names', { ...base, what: `${bad.map((x) => x.name).join(', ') || 'An experiment flag'} is served with no variant name (value ${bad.map((x) => JSON.stringify(x.value)).join(', ') || 'unknown'}).`, evidence: [...bad.map((x) => `${x.name}: variant=${JSON.stringify(x.variant)}, value=${JSON.stringify(x.value)}, inExperiment=true`), ...emptyExposure.slice(0, 2).map((e) => `$flag_exposure sent for ${e.feature_name} with an empty value`)], repro: 'Identify a user bucketed into the non-control variant and inspect `flagsmith.getAllFlags()`: `variant` is null.', fix: 'Set a `key` on the multivariate option (PUT /api/v1/projects/<p>/features/<f>/mv-options/<o>/ with {"key":"<name>", ...}), then re-check.' })
+  if (exps.length) return f('variant-name', 'pass', 'Variation names', { ...base, what: 'Every experiment flag in use has a variant name.', evidence: exps.map((x) => `${x.name}: variant=${JSON.stringify(x.variant)}`), repro: 'Inspect `flagsmith.getAllFlags()`.', fix: 'None needed.' })
+  return f('variant-name', 'unknown', 'Variation names', { ...base, what: 'No experiment flag seen yet for this identity.', evidence: [], repro: 'Identify a user and re-check.', fix: 'None until an experiment is running.' })
+}
+
+export function checkIdentity(s: Snapshot): Finding {
+  const base = { why: 'Experiments assign variants per identity. Without one, `getExperimentFlag` returns the plain flag and records no exposure.', where: '`flagsmith.init({ identity })` / `flagsmith.identify()`' }
+  const noId = s.calls.filter((c) => c.api === 'getExperimentFlag' && !c.identity)
+  if (noId.length) return f('identity', 'fail', 'Identity', { ...base, what: `getExperimentFlag(${JSON.stringify(noId[0]!.name)}) was called with no identity set.`, evidence: noId.slice(0, 3).map((c) => `getExperimentFlag("${c.name}") with identity=null`), repro: 'Call getExperimentFlag before identify().', fix: 'Pass `identity` to init or call `await flagsmith.identify(userId)` first. For anonymous visitors use a stable generated id.' })
+  if (s.identity) return f('identity', 'pass', 'Identity', { ...base, what: 'An identity is set.', evidence: [`identity=${s.identity}`], repro: 'Inspect the identity on the SDK.', fix: 'None needed.' })
+  return f('identity', 'unknown', 'Identity', { ...base, what: 'No identity is set and no experiment call has been seen.', evidence: [], repro: 'Re-check after the first experiment read.', fix: 'Set an identity before reading experiment flags.' })
+}
+
+export function checkMetricNames(s: Snapshot): Finding {
+  const metrics = s.metricEvents ?? s.server?.metricEvents
+  const base = { why: 'A metric only counts events whose name matches its event name exactly (case-sensitive). The events API accepts any name, so a mismatch fails silently.', where: 'Your `trackEvent("<name>")` calls vs Flagsmith -> Metrics -> event name' }
+  const sent = [...new Set(s.calls.filter((c) => c.api === 'trackEvent' && c.name).map((c) => c.name!))]
+  if (!metrics?.length) return f('metric-names', 'unknown', 'Metric event names', { ...base, what: 'Flagscope does not know which event names your metrics expect.', evidence: [], repro: 'List metric event names in Flagsmith -> Metrics.', fix: 'Pass `metricEvents: [...]` to mountFlagscope, or run `flagscope doctor` with an admin token to read them from the API.' })
+  const unmatched = sent.filter((n) => !metrics.includes(n))
+  if (unmatched.length) {
+    const hints = unmatched.map((n) => { const near = metrics.find((m) => m.toLowerCase() === n.toLowerCase() || lev(m, n) <= 2); return near ? `"${n}" looks like "${near}"` : `"${n}" matches no metric` })
+    return f('metric-names', 'fail', 'Metric event names', { ...base, what: `trackEvent sent ${unmatched.map((n) => `"${n}"`).join(', ')}, which no metric listens for.`, evidence: [...hints, `metrics expect: ${metrics.join(', ')}`], repro: 'Compare the event names in the Network tab with the metrics list.', fix: 'Rename the `trackEvent` argument to the metric\'s event name, or change the metric\'s event name in Flagsmith.' })
+  }
+  if (!sent.length) return f('metric-names', 'unknown', 'Metric event names', { ...base, what: 'No trackEvent call observed yet.', evidence: [`metrics expect: ${metrics.join(', ')}`], repro: 'Complete the conversion in the app, then re-check.', fix: 'None until a conversion event is tracked.' })
+  return f('metric-names', 'pass', 'Metric event names', { ...base, what: 'Every tracked event name matches a metric.', evidence: sent.map((n) => `"${n}" matches a metric`), repro: 'Compare the Network tab with the metrics list.', fix: 'None needed.' })
+}
+
+export function checkBuffer(s: Snapshot): Finding {
+  const base = { why: 'The SDK buffers events and sends them every 10 s by default. If the page closes first, buffered events are lost.', where: '`flagsmith.flushEvents()` / `eventProcessorConfig.flushInterval`' }
+  const tracked = attempted(s).filter((c) => c.api !== 'getExperimentFlag')
+  const delivered = eventsOf(s).filter((e) => e.status !== undefined && e.status >= 200 && e.status < 300)
+  if (!tracked.length) return f('buffer', 'unknown', 'Event buffer', { ...base, what: 'No events have been tracked yet.', evidence: [], repro: 'Track an event and re-check.', fix: 'None.' })
+  const last = Math.max(...tracked.map((c) => c.at))
+  const lastOk = Math.max(0, ...delivered.map((e) => e.at))
+  if (lastOk >= last) return f('buffer', 'pass', 'Event buffer', { ...base, what: 'The most recent tracked event was followed by a successful send.', evidence: [`last track ${s.now - last} ms ago, last delivery after it`], repro: 'Network tab.', fix: 'None needed.' })
+  if (s.now - last > FLUSH_INTERVAL_MS * 1.5) return f('buffer', 'warn', 'Event buffer', { ...base, what: `The last tracked event is ${Math.round((s.now - last) / 1000)} s old and no successful send followed it.`, evidence: [`tracked ${tracked.length} event call(s); deliveries: ${delivered.length}`], repro: 'Track an event; wait past the flush interval; look for a v1/events request.', fix: 'Call `await flagsmith.flushEvents()` before navigation/unload, or lower `flushInterval`.' })
+  return f('buffer', 'unknown', 'Event buffer', { ...base, what: 'Events are still inside the flush interval.', evidence: [], repro: 'Wait for the flush or call flushEvents().', fix: 'None yet.' })
+}
+
+export function checkWarehouse(s: Snapshot): Finding {
+  const base = { why: 'The events endpoint answering 2xx does not prove the warehouse stored the data. Only the admin API can show that.', where: 'Flagsmith -> Environment settings -> Warehouse' }
+  const sv = s.server
+  if (!sv) return f('warehouse', 'unknown', 'Warehouse persistence', { ...base, what: 'Not observable from the browser.', evidence: [], repro: 'Run `flagscope doctor` with an admin token, or open Warehouse -> Events in Flagsmith.', fix: 'Not applicable.' })
+  if (!sv.warehouseConnected) return f('warehouse', 'fail', 'Warehouse persistence', { ...base, what: 'No connected warehouse for this environment.', evidence: ['warehouse connection status != connected'], repro: 'Environment settings -> Warehouse.', fix: 'Enable the Flagsmith database warehouse (needs `EXPERIMENTATION_ENABLED=true`).' })
+  const stored = sv.storedEventNames
+  const sent = [...new Set(eventsOf(s).flatMap((e) => (e.events ?? []).map((x) => x.event)))]
+  const missing = sent.filter((n) => !stored.includes(n))
+  if (missing.length) return f('warehouse', 'fail', 'Warehouse persistence', { ...base, what: `Sent but not stored: ${missing.join(', ')}.`, evidence: [`stored: ${stored.join(', ') || '(none)'}`], repro: 'GET warehouse-connections/<id>/events/.', fix: 'Check the events URL and ingestion health.' })
+  return f('warehouse', 'pass', 'Warehouse persistence', { ...base, what: 'Every event name seen in this session is stored in the warehouse.', evidence: [`stored: ${stored.join(', ')}`], repro: 'GET warehouse-connections/<id>/events/.', fix: 'None needed.' })
+}
+
+export const CHECKS = [checkEventsEnabled, checkEventsEndpoint, checkEventsDelivery, checkIdentity, checkExposure, checkVariantName, checkMetricNames, checkBuffer, checkWarehouse]
+
+const ORDER: Record<Status, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 }
+export function diagnose(s: Snapshot): Finding[] {
+  return CHECKS.map((c) => c(s)).sort((a, b) => ORDER[a.status] - ORDER[b.status])
+}
+export function summarise(findings: Finding[]) {
+  const n = (st: Status) => findings.filter((x) => x.status === st).length
+  return { fail: n('fail'), warn: n('warn'), pass: n('pass'), unknown: n('unknown') }
+}
