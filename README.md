@@ -77,7 +77,7 @@ More in [packages/flagscope/README.md](packages/flagscope/README.md).
 
 [Architecture](docs/ARCHITECTURE.md) · [Verified facts](docs/VERIFIED.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Sample report](docs/SAMPLE-REPORT.md) · [QA report](docs/qa/QA-REPORT.md) · [Skill](skills/flagsmith-experiment-doctor/README.md) · [Package](packages/flagscope/README.md)
 
-Demo video: not stored in the repo (10 MB); the link is on the hackathon submission. Regenerate with `npm run media` (needs the lab and the shop running).
+Demo video: not stored in the repo; the link is on the hackathon submission. It is recorded from a live run: `npm run journeys && npm run media` (lab and shop running) drives the real Flagsmith dashboard, shop, overlay and skill, asserts every spoken claim against the UI first, and writes `docs/media/flagscope-demo.mp4`. Narration is synthetic: [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) run locally if `apps/demo-shop/media/models/` holds its model, otherwise macOS `say`.
 
 ## Security notes
 

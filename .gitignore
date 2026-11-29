@@ -13,3 +13,8 @@ apps/demo-shop/journeys/report.json
 apps/demo-shop/journeys/shots/
 docs/media/*.webm
 .claude/
+
+apps/demo-shop/media/models/
+apps/demo-shop/media/.venv/
+apps/demo-shop/media/work/
+docs/media/*.mp4
