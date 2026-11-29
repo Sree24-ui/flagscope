@@ -24,7 +24,6 @@ const S = join(ROOT, 'skills/flagsmith-experiment-doctor/scripts')
 await fetch(`${BASE}/lab/reset`, { method: 'POST', headers: { 'X-Lab': '1' } }) // lab back to the broken state (also unnames the variant)
 const diag = JSON.parse(spawnSync('node', [join(S, 'diagnose.mjs'), '--env', lab.envKey, '--repo', repo], { env, encoding: 'utf8', cwd: repo }).stdout)
 const dry = JSON.parse(spawnSync('node', [join(S, 'apply.mjs'), '--env', lab.envKey, '--repo', repo], { env, encoding: 'utf8', cwd: repo }).stdout)
-const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])
 const termLines = [
   ['p', '$ node scripts/diagnose.mjs --env <sdk-key> --api-url http://127.0.0.1:8000'],
   ['o', `status: ${diag.status}   environment: ${diag.environment}   fail: ${diag.summary.fail}   fixable: ${diag.summary.fixable}`],
@@ -74,7 +73,7 @@ for (const [id, text] of [['exposure', 'Simulate fix 1 (lab): use getExperimentF
   const row = shadow(`[data-act=toggle][data-id=${id}]`)
   if (await row.count()) { if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click() }
   const btn = shadow(`[data-act=fix][data-id=${id}]`)
-  if (await btn.count()) { await cap(text, 2200); await btn.click(); await sleep(4200) }
+  if (await btn.count()) { await cap(text, 2200); await btn.click(); await sleep(4200); await page.waitForFunction(() => !document.querySelector('[data-flagscope]').shadowRoot.querySelector('[data-act=fix][disabled],[data-act=recheck][disabled]'), null, { timeout: 60_000 }) } // a fix replays the flow; wait for it, or the next check is briefly unobservable and its fix button absent
 }
 await shadow('[data-act=tab][data-id=doctor]').click()
 // the warehouse's last-event statistic can lag a few seconds behind accepted events: a real user presses Recheck

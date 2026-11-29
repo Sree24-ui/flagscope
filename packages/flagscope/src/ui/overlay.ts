@@ -33,7 +33,6 @@ const ST: Record<Status, string> = {
 const STL: Record<Status, string> = { fail: 'Failing', warn: 'Warning', pass: 'No problem observed', unknown: 'Not observable yet' }
 const MARK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M14 8l4 4M18 8l-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".0"/><circle cx="13" cy="12" r="2.2" fill="currentColor"/><path d="M17 12h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 4"/></svg>`
 const PIPE: [string, string][] = [['Init', 'events-enabled'], ['Identity', 'identity'], ['Exposure', 'exposure'], ['Variant', 'variant-name'], ['Endpoint', 'events-endpoint'], ['Delivery', 'events-delivery'], ['Stored', 'warehouse'], ['Metric', 'metric-names']]
-const COLOR: Record<Status, string> = { fail: 'var(--fail)', warn: 'var(--warn)', pass: 'var(--ok)', unknown: 'var(--mute)' }
 const dur = (ms: unknown) => { const n = Number(ms) || 0; return n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms` }
 const ago = (now: number, at: number) => { const s = Math.max(0, Math.round((now - at) / 1000)); return s < 90 ? `${s}s ago` : `${Math.round(s / 60)}m ago` }
 
@@ -61,41 +60,35 @@ export function mountOverlay(inst: Instrument, opts: OverlayOptions = {}) {
   const countOf = (fs: Finding[]) => { const t = summarise(fs); return { t, badge: t.fail ? { c: 'fail', v: String(t.fail) } : t.warn ? { c: 'warn', v: String(t.warn) } : !t.unknown ? { c: 'ok', v: '✓' } : { c: '', v: '' } } }
 
   // ---- views ----
-  function pipelineSVG(fs: Finding[], fresh: boolean) {
-    const st = (id: string): Status => fs.find((f) => f.id === id)?.status ?? 'unknown'
-    const W = 400, y = 28, x = (i: number) => 28 + (i * (W - 56)) / (PIPE.length - 1)
-    const firstBad = PIPE.findIndex(([, id]) => st(id) !== 'pass')
-    const endOk = firstBad === -1 ? PIPE.length - 1 : Math.max(0, firstBad - 1)
-    const okLen = Math.round(x(endOk) - x(0))
-    const brk = firstBad > 0 && st(PIPE[firstBad]![1]) === 'fail' ? `<path d="M${x(firstBad) - 22} ${y - 6}l6 12M${x(firstBad) - 16} ${y - 6}l-6 12" stroke="var(--fail)" stroke-width="2" stroke-linecap="round"/>` : ''
-    const rest = firstBad === -1 ? '' : `<line x1="${x(endOk)}" y1="${y}" x2="${x(PIPE.length - 1)}" y2="${y}" stroke="var(--line-strong)" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/>`
-    const nodes = PIPE.map(([label, id], i) => { const s = st(id); return `<g><circle cx="${x(i)}" cy="${y}" r="6" fill="${s === 'unknown' ? 'var(--bg)' : COLOR[s]}" stroke="${COLOR[s]}" stroke-width="2" ${s === 'unknown' ? 'stroke-dasharray="3 3"' : ''}/><text x="${x(i)}" y="${y + 24}" text-anchor="middle" class="${s === 'fail' ? 'bad' : 'good'}">${label}</text></g>` }).join('')
-    const label = firstBad === -1 ? 'every stage shows no problem' : `the signal is confirmed up to ${PIPE[endOk]![0]}, then stops at ${PIPE[firstBad]![0]} (${STL[st(PIPE[firstBad]![1])].toLowerCase()})`
-    return `<svg viewBox="0 0 ${W} 64" role="img" aria-label="Pipeline: ${esc(label)}">${rest}<line x1="${x(0)}" y1="${y}" x2="${x(PIPE.length - 1)}" y2="${y}" stroke="var(--line)" stroke-width="2" ${firstBad === -1 ? 'opacity="0"' : ''}/><line class="${fresh && !matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'pulse' : ''}" style="--len:${okLen}" x1="${x(0)}" y1="${y}" x2="${x(endOk)}" y2="${y}" stroke="var(--ok)" stroke-width="2.5" stroke-linecap="round"/>${brk}${nodes}</svg>`
-  }
   const verdictOf = (fs: Finding[]) => {
     const { fail, warn, pass, unknown } = summarise(fs)
-    if (fail) return { cls: 'fail', html: `<span class="k">${fail} problem${fail > 1 ? 's' : ''}</span> found that can keep this experiment from recording clean data`, text: `${fail} problems found` }
-    if (warn) return { cls: '', html: `No failures, <span class="w">${warn} warning${warn > 1 ? 's' : ''}</span> to look at`, text: `${warn} warnings` }
-    if (unknown) return { cls: '', html: `No problem observed in ${pass} of ${fs.length} checks. ${unknown} ${unknown > 1 ? 'have' : 'has'} no evidence yet`, text: `${pass} of ${fs.length} checks without problems, ${unknown} not observable yet` }
-    return { cls: '', html: `<span class="g">No problem observed</span> in all ${fs.length} checks`, text: 'No problem observed in all checks' }
+    const how = "Judged only from what this page's SDK did and what the server answered."
+    if (fail) return { html: `${fail} problem${fail > 1 ? 's' : ''} found`, sub: `They can keep this experiment from recording clean data. ${how}`, text: `${fail} problems found` }
+    if (warn) return { html: `No failures, ${warn} warning${warn > 1 ? 's' : ''} to look at`, sub: how, text: `${warn} warnings` }
+    if (unknown) return { html: `No problem observed in ${pass} of ${fs.length} checks`, sub: `${unknown} ${unknown > 1 ? 'have' : 'has'} no evidence yet. ${how}`, text: `${pass} of ${fs.length} checks without problems, ${unknown} not observable yet` }
+    return { html: `No problem observed in all ${fs.length} checks`, sub: how, text: 'No problem observed in all checks' }
   }
 
   function viewDoctor(fs: Finding[], visible: boolean): string {
     const v = verdictOf(fs), key = fs.map((f) => f.id + f.status).join()
     const fresh = visible && key !== animatedKey; if (visible) animatedKey = key
-    const stop = PIPE.find(([, id]) => fs.find((f) => f.id === id)?.status === 'fail')?.[0]
-    const items = fs.map((f) => {
+    // One rail in pipeline order: solid while the signal is confirmed, dashed from the first stage without a clean pass.
+    const stageOf = new Map(PIPE.map(([label, id]) => [id, label]))
+    const piped = PIPE.map(([, id]) => fs.find((f) => f.id === id)).filter((f): f is Finding => !!f), rest = fs.filter((f) => !stageOf.has(f.id))
+    const firstBad = piped.findIndex((f) => f.status !== 'pass'), endOk = firstBad === -1 ? piped.length - 1 : Math.max(0, firstBad - 1)
+    const stopId = piped.find((f) => f.status === 'fail')?.id
+    const path = firstBad === -1 ? 'every stage shows no problem' : `the signal is confirmed up to ${stageOf.get(piped[endOk]!.id)}, then stops at ${stageOf.get(piped[firstBad]!.id)} (${STL[piped[firstBad]!.status].toLowerCase()})`
+    const item = (f: Finding, i: number) => {
       const fix = f.status === 'fail' ? opts.applyFix?.[f.id] : undefined
-      const err = errors.get(f.id)
-      const isOpen = expanded.has(f.id)
-      return `<li class="check"><button class="hd" data-act="toggle" data-id="${esc(f.id)}" aria-expanded="${isOpen}" aria-controls="d-${esc(f.id)}">${ST[f.status]}<span><span class="ttl">${esc(f.title)}<span> · ${md(f.what)}</span></span>${f.evidence[0] ? `<span class="ev">${esc(f.evidence[0])}</span>` : ''}<span class="sr">${STL[f.status]}</span></span>${I('<path d="M9 6l6 6-6 6"/>', 'i chev')}</button>
+      const err = errors.get(f.id), isOpen = expanded.has(f.id), stage = stageOf.get(f.id)
+      const on = firstBad === -1 || i < endOk
+      return `<li class="check ${f.status}${stage && on ? ' on' : ''}" style="--i:${i}"><span class="node">${ST[f.status]}</span><button class="hd" data-act="toggle" data-id="${esc(f.id)}" aria-expanded="${isOpen}" aria-controls="d-${esc(f.id)}"><span>${stage ? `<span class="stage">${esc(stage)}${f.id === stopId ? '<span class="stop"> signal stops here</span>' : ''}</span>` : ''}<span class="ttl">${esc(f.title)}</span><span class="what">${md(f.what)}</span>${f.evidence[0] ? `<span class="ev">${esc(f.evidence[0])}</span>` : ''}<span class="sr">${STL[f.status]}</span></span>${I('<path d="M9 6l6 6-6 6"/>', 'i chev')}</button>
       <div class="detail" id="d-${esc(f.id)}" ${isOpen ? '' : 'hidden'}><dl><dt>Status</dt><dd>${STL[f.status]}</dd><dt>Why it matters</dt><dd>${md(f.why)}</dd><dt>Where</dt><dd>${md(f.where)}</dd><dt>Evidence</dt><dd>${f.evidence.length ? f.evidence.map((e) => `<span class="mono">${esc(e)}</span>`).join('') : '<span class="note">None yet. Flagscope does not guess.</span>'}</dd><dt>Reproduce</dt><dd>${md(f.repro)}</dd><dt>Fix</dt><dd>${md(f.fix)}</dd></dl>
       ${fix ? `<div class="actions"><button class="btn pri" data-act="fix" data-id="${esc(f.id)}" ${busy ? 'disabled' : ''}>${busy === f.id ? '<span class="spin" aria-hidden="true"></span>' : ''}${esc(fix.label)}</button></div>` : ''}${err ? `<div class="err" role="alert">${esc(err)}</div>` : ''}</div></li>`
-    }).join('')
-    return `<p class="verdict ${v.cls}">${v.html}</p><p class="sub">Judged only from what this page's SDK did and what the server answered.</p>
-    <div class="trace">${pipelineSVG(fs, fresh)}<div class="trace-cap"><span>${stop ? `Stops at <b>${esc(stop)}</b>` : 'No failing stage'}</span><button class="link" data-act="${opts.rerun ? 'recheck' : 'refresh'}" ${busy ? 'disabled' : ''}>${busy === 'recheck' ? 'Rechecking…' : opts.rerun ? 'Recheck' : 'Refresh'}</button></div></div>
-    ${errors.get('__recheck') ? `<div class="err" role="alert">${esc(errors.get('__recheck'))}</div>` : ''}<ul class="checks">${items}</ul>`
+    }
+    const anim = fresh && !matchMedia?.('(prefers-reduced-motion: reduce)').matches ? ' fresh' : ''
+    return `<div class="vh"><p class="verdict">${v.html}</p><button class="btn" data-act="${opts.rerun ? 'recheck' : 'refresh'}" ${busy ? 'disabled' : ''}>${busy === 'recheck' ? 'Rechecking…' : opts.rerun ? 'Recheck' : 'Refresh'}</button></div><p class="sub">${v.sub}</p>
+    ${errors.get('__recheck') ? `<div class="err" role="alert">${esc(errors.get('__recheck'))}</div>` : ''}<ol class="rail${anim}" aria-label="Signal path: ${esc(path)}">${piped.map(item).join('')}</ol>${rest.length ? `<h2>Also checked</h2><ul class="rail plain">${rest.map((f, i) => item(f, piped.length + i)).join('')}</ul>` : ''}`
   }
 
   function viewFlags(s: Snapshot): string {
