@@ -33,6 +33,16 @@ Finding made while building it: `flagsmith feature variant update --key` sends `
 
 A grows with the number of flags (about 590 chars per flag); B does not. Break-even is about 15 flags, or about 4 flags if SKILL.md is already loaded. A is a defined illustrative baseline, not what every agent does; the 40 extra flags are synthetic. The skill's value on small projects is the safety workflow, not token savings.
 
+### Measured agent run (real tokens)
+
+**Agent:** Claude Code 2.1.332 (headless, `claude -p`). **Model:** `claude-sonnet-5-5`. On 2026-11-29 it was given the 4-problem fixture against the lab, with the prompt "diagnose, show the repair plan and the dry-run, do not apply". It found all 4 problems, ran the dry-run and stopped at the approval hash. Afterwards the fixture's `src/` was unchanged.
+
+| Turns | Time | Input (uncached) | Cache write | Cache read | Output | Cost (list) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 7 | 30 s | 14 | 34,371 | 159,652 | 1,977 | $0.17 |
+
+That is 194,037 input tokens processed, most of them re-read from cache on each turn, plus 1,977 output tokens. The total includes Claude Code's own system prompt and tool definitions, not just the skill. One `node` command was blocked by the run's permission allowlist and the agent re-ran it in another form. Raw usage and the agent's full answer (keys redacted): [`tests/bench/agent-run.json`](tests/bench/agent-run.json). Reproduce with `node tests/bench/agent-run.mjs` (needs the lab and a signed-in `claude` CLI).
+
 ## Safety (details in `references/safety.md`)
 
 Dry-run by default; `--execute` needs `--approve <approvalHash>`, re-derived from the *live* server and repo and bound to the exact fix ids, so a changed state, an edited plan file or a different subset cannot ride on an old approval. A hash cannot authenticate a human to a script an agent controls; for a real gate add `--confirm-tty` (asks on `/dev/tty`; run it yourself). Because the one Flagsmith mutation (naming a variant) is project-wide, a production environment anywhere in the project, or an unreadable environment list, blocks it unless the user names it and `--allow-production` is passed. Edits are exact string replacements inside the repo, refused for symlinks and files with uncommitted changes. The only Flagsmith mutation is naming a variant, enforced by an argv allowlist; string fields use `-f` so values like `@file` are never read from disk. The CLI is resolved from `FLAGSMITH_BIN`/`PATH` only and receives a minimal environment.
